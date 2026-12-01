@@ -40,6 +40,10 @@ namespace engine {
 		m_nodesLimit = UINT64_MAX;
 	}
 
+	void Limits::expireNow() noexcept {
+		m_softBreak = m_hardBreak = m_start;
+	}
+
 	void Limits::reset(const time_t msLeft) noexcept {
 		// DELAY_FIX is the time that is reserved due to the delays
 		// that are not accounted by the time limits

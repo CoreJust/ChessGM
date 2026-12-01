@@ -17,6 +17,7 @@
 */
 
 #pragma once
+#include <algorithm>
 #include <cstring>
 #include "Chess/Board.h"
 #include "Search.h"
@@ -37,6 +38,9 @@ namespace engine {
 
 	// Does not generate the moves, only sorts them and picks the best ones.
 	class MovePicker final {
+	public:
+		using ContinuationHistory = Value[Piece::VALUES_COUNT][Square::VALUES_COUNT];
+
 	private:
 		// Score constants
 		constexpr inline static Value SECOND_KILLER = 110;
@@ -45,16 +49,26 @@ namespace engine {
 		constexpr inline static Value TRANSPOSITION_TABLE = 30000;
 
 		// Other constants
+		constexpr inline static i32 MAX_QUIET_HISTORY = 4096;
+		constexpr inline static i32 MAX_QUIET_SCORE = 100;
+		constexpr inline static Value MAX_CONTINUATION_SCORE = 25;
 		constexpr inline static u8 HISTORY_RENEWAL_SHIFT = 3;
 		constexpr inline static u32 HISTORY_SUCCESS_ADD = 1;
 		constexpr inline static u32 HISTORY_TRY_ADD = 2;
 
 	private:
 		static SearchStack s_noSS;
+		static Value s_quietHistory[Color::VALUES_COUNT][Square::VALUES_COUNT][Square::VALUES_COUNT];
+		static ContinuationHistory s_continuationHistory[PieceType::VALUES_COUNT][Square::VALUES_COUNT];
 
 	private:
 		Move* m_first;
 		Move* m_end;
+
+		INLINE static void updateHistory(Value& history, const i32 bonus) noexcept {
+			const i32 magnitude = bonus > 0 ? bonus : -bonus;
+			history += bonus - history * magnitude / MAX_QUIET_HISTORY;
+		}
 
 	public:
 		// Initializes the move picker and scores the moves
@@ -63,7 +77,8 @@ namespace engine {
 			MoveList& moves, 
 			const Depth ply,
 			const Move tableMove = Move::makeNullMove(),
-			SearchStack* ss = &s_noSS
+			SearchStack* ss = &s_noSS,
+			const ContinuationHistory* continuation = nullptr
 		) noexcept : m_first(moves.begin()), m_end(moves.end()) {
 			for (Move* move = m_first; move < m_end; ++move) {
 				const u16 data = move->getData();
@@ -81,7 +96,19 @@ namespace engine {
 					} else if (data == ss->secondKiller.getData()) {
 						move->setValue(SECOND_KILLER);
 					} else {
-						move->setValue(getHistoryValue(board[move->getFrom()], move->getTo()));
+						const Square from = move->getFrom();
+						const Square to = move->getTo();
+						if (ss == &s_noSS) {
+							move->setValue(getHistoryValue(board[from], to));
+						} else {
+							constexpr i32 midpoint = MAX_QUIET_SCORE / 2;
+							i32 score = midpoint + s_quietHistory[board.side()][from][to] * midpoint / MAX_QUIET_HISTORY;
+							if (continuation) {
+								score += (*continuation)[board[from]][to] * MAX_CONTINUATION_SCORE / MAX_QUIET_HISTORY;
+								score = std::clamp<i32>(score, 0, MAX_QUIET_SCORE);
+							}
+							move->setValue(static_cast<Value>(score));
+						}
 					}
 				} else { // Capture/promotion
 					const Piece piece = board[move->getFrom()];
@@ -129,6 +156,8 @@ namespace engine {
 		static void init() noexcept {
 			memset(s_historyTries, 0, sizeof(s_historyTries));
 			memset(s_historySuccesses, 0, sizeof(s_historySuccesses));
+			memset(s_quietHistory, 0, sizeof(s_quietHistory));
+			memset(s_continuationHistory, 0, sizeof(s_continuationHistory));
 		}
 
 		// Radically decreases the history tables' values
@@ -145,7 +174,32 @@ namespace engine {
 					s_historySuccesses[piece][to] >>= HISTORY_RENEWAL_SHIFT;
 				}
 			}
+			for (auto& side : s_quietHistory) {
+				for (auto& from : side) {
+					for (Value& history : from) {
+						history /= 1 << HISTORY_RENEWAL_SHIFT;
+					}
+				}
+			}
 		}
+
+		INLINE static ContinuationHistory& continuationHistory(
+			const PieceType previousPiece, const Square previousTo
+		) noexcept {
+			return s_continuationHistory[previousPiece][previousTo];
+		}
+
+		INLINE static void updateQuietHistory(
+			const Board& board, const Move move, const i32 bonus, ContinuationHistory* continuation
+		) noexcept {
+			const Square from = move.getFrom();
+			const Square to = move.getTo();
+			updateHistory(s_quietHistory[board.side()][from][to], bonus);
+			if (continuation) {
+				updateHistory((*continuation)[board[from]][to], bonus);
+			}
+		}
+
 
 		INLINE static void addHistoryTry(Board& board, const Move m, const Depth depth) noexcept {
 			s_historyTries[board[m.getFrom()]][m.getTo()] += depth * depth;

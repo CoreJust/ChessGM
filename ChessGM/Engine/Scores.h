@@ -41,6 +41,7 @@ namespace scores {
 
 	extern Score OUTPOST;
 
+	extern Score KNIGHT_REACHABLE_OUTPOST;
 	extern Score KNIGHT_MOBILITY[9];
 
 	extern Score BISHOP_MOBILITY[14];
@@ -51,6 +52,9 @@ namespace scores {
 	extern Score ROOK_ON_SEMIOPEN_FILE;
 
 	extern Score QUEEN_MOBILITY[28];
+
+	extern const Score KING_SHELTER_NEAR;
+	extern const Score KING_SHELTER_FAR;
 
 	extern Value SQUARE_RULE_PASSED;
 	extern Value KING_PASSED_TROPISM;

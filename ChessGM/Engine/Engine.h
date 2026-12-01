@@ -53,7 +53,9 @@ namespace engine {
 	// Common engine functions (implemented in Engine.cpp)
 	// Return false on any error, the error would be in g_errorMessage.
 
-	bool newGame(std::string_view fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -");
+	constexpr std::string_view INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+	bool setPosition(std::string_view fen = INITIAL_FEN);
+	bool newGame(std::string_view fen = INITIAL_FEN);
 	bool makeMove(std::string_view move);
 	bool unmakeMove();
 }

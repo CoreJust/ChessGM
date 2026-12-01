@@ -18,6 +18,7 @@
 
 #include "TranspositionTable.h"
 #include <cstdlib>
+#include <cstring>
 
 namespace engine {
 	constexpr size_t CLUSTERS_PER_MB = 1024 * 1024 / sizeof(TableEntryCluster);
@@ -53,6 +54,13 @@ namespace engine {
 
 	u32 TranspositionTable::sizeMB() {
 		return u32(s_tableSize / CLUSTERS_PER_MB);
+	}
+
+	void TranspositionTable::clear() {
+		if (s_table) {
+			memset(s_table, 0, size_t(s_tableSize) * sizeof(TableEntryCluster));
+		}
+		s_rootAge = 0;
 	}
 
 	void TranspositionTable::destroy() {

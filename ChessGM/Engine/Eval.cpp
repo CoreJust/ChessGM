@@ -129,14 +129,12 @@ namespace engine {
 
 	// Evaluation by side for the endgame with pawns and kings only
 	template<Color::Value Side>
-	CM_PURE Value evalPawnEndgame(Board& board) {
+	CM_PURE Value evalPawnEndgame(Board& board, const PawnHashEntry& entry) {
 		constexpr Color::Value OppositeSide = Color(Side).getOpposite().value();
 
 		Value result = board.scoreByColor(Side).endgame();
 		const Square enemyKingSq = board.king(OppositeSide);
 		const Square ourKingSq = board.king(Side);
-
-		const PawnHashEntry& entry = PawnHashTable::getOrScanPHE(board);
 
 		// Everything related purely to pawns is pre-evaluated
 		result += entry.pawnEvaluation[Side].endgame();
@@ -172,8 +170,6 @@ namespace engine {
 		constexpr Color::Value OppositeSide = Color(Side).getOpposite().value();
 		constexpr Direction::Value Up = Direction::makeRelativeDirection(Side, Direction::UP).value();
 		constexpr Direction::Value Down = Direction::makeRelativeDirection(Side, Direction::DOWN).value();
-		constexpr Rank Rank1 = Rank::makeRelativeRank(Side, Rank::R1);
-		constexpr Rank Rank8 = Rank::makeRelativeRank(Side, Rank::R8);
 
 
 		Score result = board.scoreByColor(Side);
@@ -184,6 +180,15 @@ namespace engine {
 		const BitBoard enemyPawnsAttacks = entry.pawns[OppositeSide].pawnAttackedSquares<OppositeSide>();
 		const BitBoard attackableSquares = ourPieces.b_or(enemyPawnsAttacks).b_not(); // Squares accounted when evaluating mobility
 		const BitBoard outpostSquares = OUTPOSTS_BB[Side].b_and(ourPawnsAttacks);
+
+		const BitBoard king = BitBoard::fromSquare(board.king(Side));
+		const BitBoard kingFiles = king.b_or(king.neighbouringSquares());
+		const BitBoard ourPawns = entry.pawns[Side];
+		const BitBoard nearSquares = kingFiles.shift(Up);
+		const BitBoard nearShelter = nearSquares.b_and(ourPawns);
+		const BitBoard farShelter = nearSquares.shift(Up).b_and(ourPawns).b_and(nearShelter.shift(Up).b_not());
+		result += scores::KING_SHELTER_NEAR * nearShelter.popcnt();
+		result += scores::KING_SHELTER_FAR * farShelter.popcnt();
 
 
 		///  PAWNS   ///
@@ -221,6 +226,14 @@ namespace engine {
 			// Outpost
 			if (outpostSquares.test(sq) && BitBoard::directionBits<Up>(sq).b_and(enemyPawnsAttacks) == BitBoard::EMPTY) {
 				result += scores::OUTPOST * 2;
+			} else {
+				BitBoard reachable = attacks.b_and(outpostSquares).b_and(occ.b_not());
+				BB_FOR_EACH(target, reachable) {
+					if (BitBoard::directionBits<Up>(target).b_and(enemyPawnsAttacks) == BitBoard::EMPTY) {
+						result += scores::KNIGHT_REACHABLE_OUTPOST;
+						break;
+					}
+				}
 			}
 		}
 
@@ -256,8 +269,9 @@ namespace engine {
 			result += scores::ROOK_MOBILITY[attacks.popcnt()];
 
 			// Rook on (semi)open file
-			if (entry.mostAdvanced[Side][sq.getFile() + 1] == Rank1) { // No our pawns on the file
-				if (entry.mostAdvanced[OppositeSide][sq.getFile() + 1] == Rank8) { // No enemy pawns as well
+			const BitBoard file = BitBoard::fromFile(sq.getFile());
+			if (entry.pawns[Side].b_and(file) == BitBoard::EMPTY) { // No our pawns on the file
+				if (entry.pawns[OppositeSide].b_and(file) == BitBoard::EMPTY) { // No enemy pawns as well
 					result += scores::ROOK_ON_OPEN_FILE;
 				} else {
 					result += scores::ROOK_ON_SEMIOPEN_FILE;
@@ -286,7 +300,8 @@ namespace engine {
 		///  ENDGAMES  ///
 
 		if (!board.hasNonPawns(Color::WHITE) && !board.hasNonPawns(Color::BLACK)) { // Pawn endgame
-			Value result = evalPawnEndgame<Color::WHITE>(board) - evalPawnEndgame<Color::BLACK>(board);
+			const PawnHashEntry& entry = PawnHashTable::getOrScanPHE(board);
+			Value result = evalPawnEndgame<Color::WHITE>(board, entry) - evalPawnEndgame<Color::BLACK>(board, entry);
 			result *= (-1 + 2 * (board.side() == Color::WHITE));
 
 			return result + scores::TEMPO_SCORE.endgame();

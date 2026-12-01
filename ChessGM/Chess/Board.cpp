@@ -693,7 +693,8 @@ std::ostream& operator<<(std::ostream& out, const Board& board) noexcept {
 	return out;
 }
 
-Value Board::SEE(const Move m) const noexcept {
+template<bool CompareThreshold>
+i32 Board::seeImpl(const Move m, const i32 threshold) const noexcept {
 	const Square to = m.getTo();
 	Square from = m.getFrom();
 	BitBoard occ = allPieces();
@@ -720,8 +721,17 @@ Value Board::SEE(const Move m) const noexcept {
 			occ.clear(capturedSq);
 			occ.clear(from);
 		} break;
-		case MoveType::CASTLE: return 0; // Do not consider castlings
-	default: return 0;
+		case MoveType::CASTLE: // Do not consider castlings
+		default: return CompareThreshold && threshold <= 0;
+	}
+
+	if constexpr (CompareThreshold) {
+		if (result < threshold) {
+			return false;
+		}
+		if (Value(result - nextLoss) >= threshold) {
+			return true;
+		}
 	}
 
 	// The actual SEE algorithm starts here
@@ -732,6 +742,16 @@ Value Board::SEE(const Move m) const noexcept {
 	BitBoard attackers = computeAllAttackersOf(to, occ);
 	BitBoard currentAttackers;
 	i8 modifier = 1;
+
+	const auto recordCapture = [&]() noexcept {
+		if constexpr (CompareThreshold) {
+			// Each side can stop the exchange if the current score suits it.
+			return (modifier < 0) == (result >= threshold);
+		} else {
+			valuesArr[++i] = result;
+			return false;
+		}
+	};
 
 	while (true) {
 		side = side.getOpposite();
@@ -755,7 +775,9 @@ Value Board::SEE(const Move m) const noexcept {
 		if (b) { // Capture with a pawn is never a loss
 			result += modifier * nextLoss;
 			nextLoss = scores::SIMPLIFIED_PIECE_VALUES[Piece::PAWN_WHITE];
-			valuesArr[++i] = result;
+			if (recordCapture()) {
+				return result >= threshold;
+			}
 
 			// Updating the attackers
 			occ.clear(b.lsb());
@@ -770,7 +792,9 @@ Value Board::SEE(const Move m) const noexcept {
 		if (b) {
 			result += modifier * nextLoss;
 			nextLoss = scores::SIMPLIFIED_PIECE_VALUES[Piece::KNIGHT_WHITE];
-			valuesArr[++i] = result;
+			if (recordCapture()) {
+				return result >= threshold;
+			}
 
 			occ.clear(b.lsb());
 			continue;
@@ -781,7 +805,9 @@ Value Board::SEE(const Move m) const noexcept {
 		if (b) {
 			result += modifier * nextLoss;
 			nextLoss = scores::SIMPLIFIED_PIECE_VALUES[Piece::BISHOP_WHITE];
-			valuesArr[++i] = result;
+			if (recordCapture()) {
+				return result >= threshold;
+			}
 
 			// Updating the attackers
 			occ.clear(b.lsb());
@@ -795,7 +821,9 @@ Value Board::SEE(const Move m) const noexcept {
 		if (b) {
 			result += modifier * nextLoss;
 			nextLoss = scores::SIMPLIFIED_PIECE_VALUES[Piece::ROOK_WHITE];
-			valuesArr[++i] = result;
+			if (recordCapture()) {
+				return result >= threshold;
+			}
 
 			// Updating the attackers
 			occ.clear(b.lsb());
@@ -809,7 +837,9 @@ Value Board::SEE(const Move m) const noexcept {
 		if (b) {
 			result += modifier * nextLoss;
 			nextLoss = scores::SIMPLIFIED_PIECE_VALUES[Piece::QUEEN_WHITE];
-			valuesArr[++i] = result;
+			if (recordCapture()) {
+				return result >= threshold;
+			}
 
 			// Updating the attackers
 			occ.clear(b.lsb());
@@ -829,10 +859,16 @@ Value Board::SEE(const Move m) const noexcept {
 				result += modifier * nextLoss;
 			}
 
-			valuesArr[++i] = result;
+			if constexpr (!CompareThreshold) {
+				valuesArr[++i] = result;
+			}
 		}
 
 		break;
+	}
+
+	if constexpr (CompareThreshold) {
+		return result >= threshold;
 	}
 
 	for (; i > 0; --i) {
@@ -844,4 +880,12 @@ Value Board::SEE(const Move m) const noexcept {
 	}
 
 	return valuesArr[0];
+}
+
+Value Board::SEE(const Move m) const noexcept {
+	return Value(seeImpl<false>(m, 0));
+}
+
+bool Board::SEEAtLeast(const Move m, const i32 threshold) const noexcept {
+	return seeImpl<true>(m, threshold) != 0;
 }

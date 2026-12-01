@@ -37,6 +37,8 @@ namespace engine {
 		ALPHA = 0b110
 	};
 
+	constexpr u8 ENTRY_BOUND_MASK = EXACT | BETA | ALPHA;
+
 	// A single record in the transposition table
 	struct TableEntry final {
 		Hash hash;	 //	8b | Used to ensure that the found position in the table is what we looked for
@@ -51,7 +53,7 @@ namespace engine {
 		}
 
 		CM_PURE constexpr EntryType getBoundType() const noexcept {
-			return EntryType(type & 0b110);
+			return EntryType(type & ENTRY_BOUND_MASK);
 		}
 	};
 
@@ -83,6 +85,7 @@ namespace engine {
 		static bool init();
 		static bool setSize(u32 sizeMB);
 		static u32 sizeMB();
+		static void clear();
 		static void destroy();
 
 		INLINE static void setRootAge(const u16 age) {
@@ -100,6 +103,14 @@ namespace engine {
 				: entry->auxEntry.hash == hash
 					? &entry->auxEntry
 					: nullptr;
+		}
+
+		// The main slot stores mate scores relative to the position.
+		CM_PURE static const TableEntry* probeMain(const Hash hash) noexcept {
+			assert(s_tableSize != 0);
+
+			const TableEntry& entry = s_table[hash % s_tableSize].mainEntry;
+			return entry.hash == hash ? &entry : nullptr;
 		}
 
 		// Naive Always-Replace strategy
@@ -124,7 +135,7 @@ namespace engine {
 				|| depth > mainEntry.depth // A more deep searched entry is prefered
 				|| (depth == mainEntry.depth						// If the entry is as deep as an already found
 					&& (type & PV) >= (mainEntry.type & PV)			// and it is not a Non-PV node while the written one is PV
-					&& (type & 0x110) <= mainEntry.getBoundType())	// and its bound type is better, than we overwrite the entry
+					&& (type & ENTRY_BOUND_MASK) <= mainEntry.getBoundType())	// and its bound type is better, than we overwrite the entry
 			) {
 				if (isMateValue(value)) { // Fixing the mate values
 					if (value > MATE - 2 * MAX_DEPTH) {

@@ -20,6 +20,8 @@
 #include <utility>
 #include <atomic>
 #include <algorithm>
+#include <array>
+#include <math.h>
 
 #include "Utils/IO.h"
 #include "Eval.h"
@@ -34,17 +36,36 @@ namespace engine {
 
 	constexpr Depth MAX_QPLY_FOR_CHECKS = 2;
 	constexpr Depth MIN_NULLMOVE_DEPTH = 2;
+	constexpr Depth MAX_LONE_MINOR_NULLMOVE_GUARD_DEPTH = 4;
 	constexpr Depth NULLMOVE_DEPTH_REDUCTION_BASE = 3;
 	constexpr Depth MIN_NULLMOVE_VERIFICATION_DEPTH = 5;
+	constexpr Depth NULLMOVE_FULL_VERIFICATION_DEPTH = 8;
+	constexpr Value NULLMOVE_VERIFICATION_MARGIN = 200;
 	constexpr Depth MIN_LMR_DEPTH = 3;
 	constexpr Depth MAX_LOW_DEPTH_SEE_PRUNING_DEPTH = 3;
+	constexpr Depth MIN_PROBCUT_DEPTH = 6;
+	constexpr Depth PROBCUT_DEPTH_REDUCTION = 4;
+	constexpr Value PROBCUT_MARGIN = 200;
+	constexpr u8 PROBCUT_MAX_CAPTURES = 3;
 
 	constexpr Depth NULLMOVE_HIGH_DEPTH_DENOMINATOR = 5;
 	constexpr Value NULLMOVE_BETA_DIFFERENCE_DENOMINATOR = 300;
 	constexpr Value LMR_MAX_HISTORY_SUCCESS_RATE = 75;
 	constexpr u8 LMR_MIN_QUIETS_COUNT = 2;
-	constexpr Depth LMR_HIGH_DEPTH_DENOMINATOR = 9;
-	constexpr u8 LMR_MANY_QUIETS_DENOMINATOR = 9;
+	constexpr i32 QUIET_HISTORY_BONUS_SCALE = 64;
+	constexpr i32 MAX_QUIET_HISTORY_BONUS = 1024;
+	constexpr Hash FIFTY_RULE_HASH_FACTOR = 0x9e3779b97f4a7c15ull;
+	static const auto s_lmrReductions = [] {
+		std::array<std::array<u8, 256>, MAX_DEPTH + 1> reductions {};
+		for (Depth depth = MIN_LMR_DEPTH; depth <= MAX_DEPTH; ++depth) {
+			const double depthScale = log(double(depth)) / 3.0;
+			for (size_t count = LMR_MIN_QUIETS_COUNT + 1; count < reductions[depth].size(); ++count) {
+				reductions[depth][count] = u8(0.75 + depthScale * log(double(count)));
+			}
+		}
+
+		return reductions;
+	}();
 
 
 	// Global variables
@@ -60,6 +81,10 @@ namespace engine {
 
 
 	///  SEARCH FUNCTIONS  ///
+
+	CM_PURE static Hash transpositionHash(const Board& board) noexcept {
+		return board.computeHash() ^ (board.fiftyRule() * FIFTY_RULE_HASH_FACTOR);
+	}
 
 	NodesCount perft(Board& board, const Depth depth) {
 		NodesCount result = 0;
@@ -158,14 +183,15 @@ namespace engine {
 				}
 			}
 
-			// Check if we reached the soft limit
-			// Here is the perfect place to stop search
-			if (g_limits.isSoftLimitBroken()) {
-				return SearchResult { .best = g_PVs[0][0], .value = result };
-			}
-
-			lastBest = g_PVs[0][0];
 			lastResult = result;
+			if (!g_PVs[0].size()) {
+				break;
+			}
+			lastBest = g_PVs[0][0];
+
+			if (g_limits.isSoftLimitBroken()) {
+				break;
+			}
 		}
 
 		return SearchResult { .best = lastBest, .value = lastResult };
@@ -225,7 +251,8 @@ namespace engine {
 
 		///  TRANSPOSITION TABLE  ///
 
-		TableEntry* entry = TranspositionTable::probe(board.computeHash());
+		const Hash hash = transpositionHash(board);
+		TableEntry* entry = TranspositionTable::probe(hash);
 		Move tableMove = Move::makeNullMove();
 		if (entry != nullptr) { // Current position was found
 			// Check if it is possible to just return the value from the table
@@ -281,9 +308,15 @@ namespace engine {
 
 			/// NULL MOVE  ///
 
-			if (staticEval >= beta 
-				&& depth >= MIN_NULLMOVE_DEPTH 
-				&& board.hasNonPawns(board.side())) {
+			const Color side = board.side();
+			if (staticEval >= beta
+				&& depth >= MIN_NULLMOVE_DEPTH
+				&& board.hasNonPawns(side)
+				&& (depth > MAX_LONE_MINOR_NULLMOVE_GUARD_DEPTH
+					|| board.byPiece(Piece(side, PieceType::ROOK)) != BitBoard::EMPTY
+					|| board.byPiece(Piece(side, PieceType::QUEEN)) != BitBoard::EMPTY
+					|| board.byPiece(Piece(side, PieceType::KNIGHT))
+						.b_or(board.byPiece(Piece(side, PieceType::BISHOP))).popcnt() > 1)) {
 				Depth R = NULLMOVE_DEPTH_REDUCTION_BASE 
 					+ (depth - MIN_NULLMOVE_DEPTH) / NULLMOVE_HIGH_DEPTH_DENOMINATOR 
 					+ std::max((staticEval - beta) / NULLMOVE_BETA_DIFFERENCE_DENOMINATOR, 0);
@@ -305,7 +338,10 @@ namespace engine {
 						tmp = beta;
 					}
 
-					if (depth >= MIN_NULLMOVE_VERIFICATION_DEPTH) { // Verifying the results
+					const bool verify = depth >= MIN_NULLMOVE_VERIFICATION_DEPTH
+						&& (depth >= NULLMOVE_FULL_VERIFICATION_DEPTH || staticEval < beta + NULLMOVE_VERIFICATION_MARGIN
+							|| beta <= -SURE_WIN || beta >= SURE_WIN || !board.hasNonPawns(board.side().getOpposite()));
+					if (verify) {
 						Value verification = search<NodeType::NON_PV>(board, beta - 1, beta, depth - R, ply);
 
 						if (verification >= beta) {
@@ -313,6 +349,48 @@ namespace engine {
 						}
 					} else {
 						return tmp;
+					}
+				}
+			}
+
+
+			///  CAPTURE PROBCUT  ///
+
+			if (depth >= MIN_PROBCUT_DEPTH && beta == alpha + 1
+				&& beta > -SURE_WIN && beta + PROBCUT_MARGIN < SURE_WIN) {
+				if (g_mustStop) {
+					return alpha;
+				}
+
+				const Value probBeta = beta + PROBCUT_MARGIN;
+				const i32 minSee = std::max<i32>(0, i32(probBeta) - staticEval);
+				MoveList& captures = g_moveLists[ply];
+				board.generateMoves<movegen::CAPTURES>(captures);
+				MovePicker picker(board, captures, ply, tableMove);
+				u8 tried = 0;
+				while (picker.hasMore() && tried < PROBCUT_MAX_CAPTURES) {
+					const Move m = picker.pick();
+					if ((m.getMoveType() != MoveType::ENPASSANT && board[m.getTo()] == Piece::NONE)
+						|| !board.isLegal(m) || !board.SEEAtLeast(m, minSee)) {
+						continue;
+					}
+
+					++tried;
+					g_searchStacks[ply + 1].previousTo = m.getTo();
+					++g_nodesCount;
+					board.makeMove(m);
+					Value value = -quiescence<NodeType::NON_PV>(board, -probBeta, -probBeta + 1, ply + 1, 0);
+					if (!g_mustStop && value >= probBeta && !isMateValue(value)) {
+						value = -search<NodeType::NON_PV>(
+							board, -probBeta, -probBeta + 1, depth - PROBCUT_DEPTH_REDUCTION, ply + 1);
+					}
+					board.unmakeMove(m);
+
+					if (g_mustStop) {
+						return alpha;
+					}
+					if (value >= probBeta && !isMateValue(value)) {
+						return beta;
 					}
 				}
 			}
@@ -333,8 +411,11 @@ namespace engine {
 
 		u8 legalMovesCount = 0;
 		u8 quietMovesCount = 0;
+		u8 reducibleQuietsCount = 0;
 		EntryType entryType = EntryType::ALPHA;
 		Move bestMove = Move::makeNullMove();
+		u16 searchedQuiets[MoveList::MAX_MOVES];
+		u32 searchedQuietsCount = 0;
 
 		SearchStack* ss = &g_searchStacks[ply];
 		ss[2].firstKiller = ss[2].secondKiller = Move::makeNullMove();
@@ -342,7 +423,10 @@ namespace engine {
 		MoveList& moves = g_moveLists[ply];
 		board.generateMoves(moves);
 
-		MovePicker picker(board, moves, ply, tableMove, ss);
+		auto* continuation = ply > 0 && board.movesFromNull() > 0 && !isInCheck
+			? &MovePicker::continuationHistory(board[ss->previousTo].getType(), ss->previousTo)
+			: nullptr;
+		MovePicker picker(board, moves, ply, tableMove, ss, continuation);
 		while (picker.hasMore()) {
 			const Move m = picker.pick();
 			if (!board.isLegal(m)) {
@@ -357,7 +441,7 @@ namespace engine {
 
 				///  LOW DEPTH SEE PRUNING  ///
 
-				if (board.SEE(m) <= -scores::SIMPLIFIED_PIECE_VALUES[Piece::PAWN_WHITE] * depth) {
+				if (!board.SEEAtLeast(m, 1 - scores::SIMPLIFIED_PIECE_VALUES[Piece::PAWN_WHITE] * depth)) {
 					continue; // Skip losing moves at low depth
 				}
 
@@ -379,6 +463,7 @@ namespace engine {
 			}
 
 			// Making the move
+			ss[1].previousTo = m.getTo();
 			++g_nodesCount;
 			board.makeMove(m);
 
@@ -392,10 +477,8 @@ namespace engine {
 				&& isQuiet) {
 				const Value historySuccessRate = MovePicker::getHistoryValue(board[m.getTo()], m.getTo());
 
-				if (historySuccessRate < LMR_MAX_HISTORY_SUCCESS_RATE && ++quietMovesCount > LMR_MIN_QUIETS_COUNT) {
-					reduction = 1 
-						+ (depth - MIN_LMR_DEPTH) / LMR_HIGH_DEPTH_DENOMINATOR 
-						+ (quietMovesCount - LMR_MIN_QUIETS_COUNT) / LMR_MANY_QUIETS_DENOMINATOR;
+				if (historySuccessRate < LMR_MAX_HISTORY_SUCCESS_RATE && ++reducibleQuietsCount > LMR_MIN_QUIETS_COUNT) {
+					reduction = s_lmrReductions[std::min(depth, MAX_DEPTH)][reducibleQuietsCount];
 
 					if (historySuccessRate > 50) {
 						--reduction;
@@ -461,10 +544,19 @@ namespace engine {
 					if (ss->firstKiller.getData() != m.getData()) { // Uodating killers
 						ss->secondKiller = std::exchange(ss->firstKiller, m);
 					}
+
+					const i32 bonus = std::min(QUIET_HISTORY_BONUS_SCALE * depth * depth, MAX_QUIET_HISTORY_BONUS);
+					MovePicker::updateQuietHistory(board, m, bonus, continuation);
+					for (u32 i = 0; i < searchedQuietsCount; ++i) {
+						MovePicker::updateQuietHistory(board, Move::fromData(searchedQuiets[i]), -bonus / 2, continuation);
+					}
 				}
 
 				entryType = EntryType::BETA;
 				break;
+			}
+			if (isQuiet && !isInCheck) {
+				searchedQuiets[searchedQuietsCount++] = m.getData();
 			}
 		}
 
@@ -477,7 +569,7 @@ namespace engine {
 		// Saving the results in the transposition table
 		TranspositionTable::tryRecord(
 			EntryType(u8(entryType) | u8(NT)), 
-			board.computeHash(), 
+			hash,
 			bestMove.getData(), 
 			alpha, 
 			board.moveCount(), 
@@ -521,8 +613,31 @@ namespace engine {
 			return alpha;
 		}
 
-		Value staticEval = eval(board);
-		if (!board.isInCheck()) {
+		if constexpr (NT != NodeType::PV) {
+			const TableEntry* entry = TranspositionTable::probeMain(transpositionHash(board));
+			if (entry != nullptr && entry->depth > 0) {
+				Value value = entry->value;
+				if (isMateValue(value)) {
+					value += value > 0 ? -ply : ply;
+				}
+
+				const EntryType bound = entry->getBoundType();
+				if (bound == EntryType::EXACT) {
+					return value;
+				}
+				if (bound == EntryType::ALPHA && value <= alpha) {
+					return alpha;
+				}
+				if (bound == EntryType::BETA && value >= beta) {
+					return beta;
+				}
+			}
+		}
+
+
+		const bool isInCheck = board.isInCheck();
+		const Value staticEval = isInCheck ? 0 : eval(board);
+		if (!isInCheck) {
 
 
 			///  STANDING PAT  ///
@@ -536,7 +651,6 @@ namespace engine {
 			}
 		}
 
-		const bool isInCheck = board.isInCheck();
 		u8 legalMovesCount = 0;
 
 		// Move generation
@@ -580,7 +694,7 @@ namespace engine {
 				
 				// Checks if the move can lead to any benefit
 				// If not, than we can likely safely skip it
-				if (board.SEE(m) < 0) {
+				if (!board.SEEAtLeast(m, 0)) {
 					continue;
 				}
 			}

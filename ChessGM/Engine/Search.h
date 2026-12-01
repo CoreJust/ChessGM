@@ -60,6 +60,7 @@ namespace engine {
 	struct SearchStack final {
 		Move firstKiller;
 		Move secondKiller;
+		Square previousTo;
 	};
 
 	extern Limits g_limits;

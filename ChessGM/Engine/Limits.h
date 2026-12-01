@@ -44,6 +44,7 @@ namespace engine {
 	public:
 		// Resets all the limits and makes the search infinite
 		void makeInfinite() noexcept;
+		void expireNow() noexcept;
 
 		// Starts the time limit counting from the moment
 		// Recomputes the limits based on the currently left time

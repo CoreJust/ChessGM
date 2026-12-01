@@ -135,7 +135,12 @@ public:
 		st.hash ^= zobrist::NULL_MOVE_KEY;
 		st.movesFromNull = 0;
 
-		updateInternalState();
+		const StateInfo& previous = m_states[m_states.size() - 2];
+		for (const Color side : Color::iter()) {
+			st.checkBlockers[side] = previous.checkBlockers[side];
+			st.pinners[side] = previous.pinners[side];
+		}
+		st.checkGivers = computeAttackersOf(m_side.getOpposite(), king(m_side));
 	}
 
 	INLINE void unmakeNullMove() noexcept {
@@ -243,6 +248,7 @@ public:
 
 	// Static Exchange Evaluation
 	Value SEE(const Move m) const noexcept;
+	bool SEEAtLeast(const Move m, const i32 threshold) const noexcept;
 
 	// Returns true if the move is quiet, that is, does not change the material on the board
 	CM_PURE constexpr bool isQuiet(const Move m) const noexcept {
@@ -319,9 +325,8 @@ public:
 
 		return BitBoard::pawnAttacks(OppositeSide, sq).b_and(byPiece(Piece(Side, PieceType::PAWN)))
 			.b_or(BitBoard::attacksOf(PieceType::KNIGHT, sq, occ).b_and(byPiece(Piece(Side, PieceType::KNIGHT))))
-			.b_or(BitBoard::attacksOf(PieceType::BISHOP, sq, occ).b_and(byPiece(Piece(Side, PieceType::BISHOP))))
-			.b_or(BitBoard::attacksOf(PieceType::ROOK,   sq, occ).b_and(byPiece(Piece(Side, PieceType::ROOK))))
-			.b_or(BitBoard::attacksOf(PieceType::QUEEN,  sq, occ).b_and(byPiece(Piece(Side, PieceType::QUEEN))))
+			.b_or(BitBoard::attacksOf(PieceType::BISHOP, sq, occ).b_and(bishopsAndQueens(Side)))
+			.b_or(BitBoard::attacksOf(PieceType::ROOK,   sq, occ).b_and(rooksAndQueens(Side)))
 			.b_or(BitBoard::attacksOf(PieceType::KING,   sq, occ).b_and(byPiece(Piece(Side, PieceType::KING))));
 	}
 
@@ -540,6 +545,9 @@ public:
 	}
 
 private:
+	template<bool CompareThreshold>
+	i32 seeImpl(const Move m, const i32 threshold) const noexcept;
+
 	
 	
 	///  INTERNAL STATE UPDATE  ///

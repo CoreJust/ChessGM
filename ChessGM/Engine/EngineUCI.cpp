@@ -19,19 +19,36 @@
 #include "Engine.h"
 #include <algorithm>
 #include <cctype>
+#include <optional>
 
 #include "Utils/CommandHandlingUtils.h"
 #include "Utils/StringUtils.h"
+#include "PawnHashTable.h"
 #include "Search.h"
+#include "TranspositionTable.h"
 
 namespace engine {
 	void uciGo() {
-		SearchResult result = rootSearch(g_board);
+		Move best = rootSearch(g_board).best;
+		if (best.isNullMove()) {
+			MoveList moves;
+			g_board.generateMoves(moves);
+			for (Move move : moves) {
+				if (g_board.isLegal(move)) {
+					best = move;
+					break;
+				}
+			}
+		}
 
-		io::g_out << "bestmove " << result.best << std::endl;
-		g_board.makeMove(result.best);
-		g_limits.addMoves(1);
-		g_moveHistory.push_back(result.best);
+		if (best.isNullMove()) {
+			io::g_out << "bestmove 0000" << std::endl;
+			return;
+		}
+
+		io::g_out << "bestmove " << best << std::endl;
+		g_board.makeMove(best);
+		g_moveHistory.push_back(best);
 	}
 
 	void handleIncorrectCommandUCI(std::string_view cmd, const std::vector<std::string>& args, CommandError err) {
@@ -44,6 +61,7 @@ namespace engine {
 	}
 
 	bool handleUCI(std::string cmd, const std::vector<std::string>& args) {
+		static bool hasNewGame = false;
 		setIncorrectCommandCallback(handleIncorrectCommandUCI);
 		SWITCH_CMD {
 			CASE_CMD_WITH_VARIANT("quit", "q", 0, 0) return false;
@@ -66,57 +84,77 @@ namespace engine {
 			} break;
 			IGNORE_CMD("register")
 			CASE_CMD("ucinewgame", 0, 0) {
-				// May do something to reset the search state
+				hasNewGame = true;
+				newGame();
+				TranspositionTable::clear();
+				PawnHashTable::reset();
 			} break;
 			CASE_CMD("position", 1, 9999) {
-				g_moveHistory.clear();
+				auto movesFrom = std::find(args.begin() + 1, args.end(), "moves");
 				if (args[0] == "startpos") {
-					newGame();
-				} else { // args[0] = "fen"
-					std::string_view str = io::getAllArguments().substr();
-					std::string_view fen = str.substr(4, str.find("moves") - 6);
-					newGame(fen);
+					setPosition();
+				} else if (args[0] == "fen" && movesFrom != args.begin() + 1) {
+					std::string fen = args[1];
+					for (auto it = args.begin() + 2; it != movesFrom; ++it) {
+						fen += ' ';
+						fen += *it;
+					}
+					setPosition(fen);
+				} else {
+					break;
 				}
 
-				if (auto movesFrom = std::find(args.begin(), args.end(), "moves"); movesFrom != args.end()) {
+				if (!hasNewGame) {
+					initSearch();
+				}
+
+				if (movesFrom != args.end()) {
 					while (++movesFrom != args.end()) {
 						makeMove(*movesFrom);
 					}
 				}
 			} break;
 			CASE_CMD("go", 0, 9999) {
-				u32 movesTillControl = 0;
-				time_t incTime = 0;
-				time_t timeLeft = 0;
+				g_limits.makeInfinite();
 
-				for (auto it = args.begin(); it != args.end(); it++) {
+				bool infinite = false;
+				u32 movesTillControl = 0;
+				u32 incTime = 0;
+				std::optional<time_t> timeLeft;
+				std::optional<time_t> moveTime;
+				const bool white = g_board.side() == Color::WHITE;
+
+				for (auto it = args.begin(); it != args.end(); ++it) {
 					if (*it == "infinite") {
-						g_limits = Limits();
+						infinite = true;
+					} else if (it + 1 == args.end()) {
+						break;
 					} else if (*it == "movetime") {
-						time_t msForMove = str_utils::fromString<u64>(*(++it));
-						g_limits.setTimeLimitsInMs(0, 0, msForMove);
-						g_limits.reset(msForMove);
+						moveTime = time_t(std::min(u64(INT64_MAX), str_utils::fromString<u64>(*(++it))));
 					} else if (*it == "nodes") {
 						g_limits.setNodesLimit(str_utils::fromString<u64>(*(++it)));
 					} else if (*it == "depth") {
-						g_limits.setDepthLimit(static_cast<Depth>(str_utils::fromString<u32>(*(++it))));
+						g_limits.setDepthLimit(Depth(std::min(u32(MAX_DEPTH), str_utils::fromString<u32>(*(++it)))));
 					} else if (*it == "movestogo") {
 						movesTillControl = str_utils::fromString<u32>(*(++it));
-					} else if ((*it == "winc" && g_board.side() == Color::WHITE)
-							   || (*it == "binc" && g_board.side() == Color::BLACK)) {
+					} else if (*it == (white ? "winc" : "binc")) {
 						incTime = str_utils::fromString<u32>(*(++it));
-					} else if ((*it == "wtime" && g_board.side() == Color::WHITE)
-							 || (*it == "btime" && g_board.side() == Color::BLACK)) {
+					} else if (*it == (white ? "wtime" : "btime")) {
 						timeLeft = str_utils::fromString<u32>(*(++it));
 					} // TODO: implement searchmoves, ponder, mate
 				}
 
-				if (movesTillControl || incTime) {
-					g_limits.setTimeLimitsInMs(movesTillControl, timeLeft, incTime);
-				}
-
-				if (timeLeft) {
-					g_limits.reset(timeLeft);
+				const auto searchTime = moveTime ? moveTime : timeLeft;
+				if (!infinite && searchTime) {
+					if (!*searchTime) {
+						g_limits.expireNow();
+					} else if (moveTime) {
+						g_limits.setTimeLimitsInMs(0, 0, *moveTime);
+						g_limits.reset(*moveTime);
+					} else {
+						g_limits.setTimeLimitsInMs(movesTillControl, *timeLeft, incTime);
+						g_limits.reset(*timeLeft);
+					}
 				}
 
 				uciGo();

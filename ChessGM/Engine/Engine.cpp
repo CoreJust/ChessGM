@@ -65,12 +65,10 @@ namespace engine {
 		check(std::move(cmd), args);
 	}
 
-	bool newGame(std::string_view fen) {
+	bool setPosition(std::string_view fen) {
 		bool success;
 		g_board = Board::fromFEN(fen, success);
 		g_moveHistory.clear();
-
-		initSearch();
 
 		if (!success) {
 			g_errorMessage = fen;
@@ -78,6 +76,12 @@ namespace engine {
 		}
 
 		return true;
+	}
+
+	bool newGame(std::string_view fen) {
+		const bool success = setPosition(fen);
+		initSearch();
+		return success;
 	}
 
 	bool makeMove(std::string_view move) {
