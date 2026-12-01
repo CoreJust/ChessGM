@@ -1,5 +1,5 @@
 # Overview
-ChessGM is a chess engine written in C++. It supports both Winboard and UCI and has its own console interface. 
+ChessGM is a chess engine written in C++. It supports both Winboard and UCI and has its own console interface.
 
 The engine is based on my old project (that I have never published), some of the auxiliary functions (mostly move generation, the magic bitboards) are based on [Stockfish](https://github.com/official-stockfish/Stockfish/tree/master).
 
@@ -45,16 +45,25 @@ Estimated elo: 2434 (computed with Bayeselo).
 
 ## Contents
 * ChessGM/ - the source files
-* ChessGM.sln - Visual Studio Solution
+* CMakeLists.txt - build configuration
+* ChessGM.cfg - engine configuration
 * ChessGM.exe - executable for Windows
-* Makefile - can be used to build the engine with GCC
 * changelog.txt - the history of versions
 * LICENSE - the license (GNU GPL)
 
 
 # Building
-There is a windows binary provided. The project is made in Visual Studio and fully supports MSVC, for MSVC there is a VS solution file. Also, GNU GCC is supported.
-To build with GCC, a Makefile is provided.
+There is a windows binary provided. For building use CMake 3.26 or newer. MSVC is preferred.
+
+## Configuration
+
+Edit `ChessGM.cfg` and pass its path when starting the engine:
+
+```powershell
+.\ChessGM.exe --config .\ChessGM.cfg
+```
+
+Protocol settings override the startup values for the current process. The configuration file is optional.
 
 # Roadmap
 The features that are supposed to be implemented by the future versions (most of which were implemented in the old ChessGM of mine):

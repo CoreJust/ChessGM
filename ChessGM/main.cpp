@@ -20,6 +20,7 @@
 #include "Chess/BitBoard.h"
 #include "Engine/Scores.h"
 #include "Engine/Engine.h"
+#include "Engine/Options.h"
 #include "Engine/TranspositionTable.h"
 #include "Engine/PawnHashTable.h"
 
@@ -55,7 +56,7 @@
 *		1) Running all the tests
 *		2) Elo search with no less than 300 games (the higher the version - the more games are required)
 *		3) Test run in all the three modes - Xboard, UCI, console
-*		4) Ensuring correct Makefile
+*		4) Ensuring the CMake build works
 *		5) Ensuring all the changes were properly documented in changelog.txt and the readme.md was properly modified
 * 
 *	Current version TODO: 
@@ -66,10 +67,22 @@
 *	Bugs: -
 */
 
-int main() {
+int main(int argc, char** argv) {
+	if (argc != 1 && (argc != 3 || std::string_view(argv[1]) != "--config")) {
+		std::cerr << "Usage: ChessGM [--config FILE]\n";
+		return 1;
+	}
+	if (argc == 3 && !options::loadConfig(argv[2])) {
+		engine::TranspositionTable::destroy();
+		return 1;
+	}
+	if (!engine::TranspositionTable::init()) {
+		std::cerr << "Cannot allocate the transposition table\n";
+		return 1;
+	}
+
 	BitBoard::init();
 	scores::initScores();
-	engine::TranspositionTable::init();
 	engine::PawnHashTable::init();
 	io::Output::init();
 	io::init();

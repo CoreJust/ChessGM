@@ -65,6 +65,13 @@ namespace engine {
 			m_softBreak = m_start + std::max(computedSoftLimit / 10, 100ull);
 			m_hardBreak = m_start + std::max(computedHardLimit / 10, 100ull);
 		}
+
+		if (options::g_moveOverhead && m_softBreak != INT64_MAX) {
+			const time_t maxOverhead = std::max<time_t>(0, (m_softBreak - m_start) / 2);
+			const time_t overhead = std::min<time_t>(options::g_moveOverhead, maxOverhead);
+			m_softBreak -= overhead;
+			m_hardBreak -= overhead;
+		}
 	}
 
 	void Limits::addMoves(const i32 cnt) noexcept {

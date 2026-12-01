@@ -17,34 +17,45 @@
 */
 
 #include "TranspositionTable.h"
-#include <cstring>
+#include <cstdlib>
 
 namespace engine {
+	constexpr size_t CLUSTERS_PER_MB = 1024 * 1024 / sizeof(TableEntryCluster);
+
 	TableEntryCluster* TranspositionTable::s_table = nullptr;
 	uint32_t TranspositionTable::s_tableSize = 0;
 	u16 TranspositionTable::s_rootAge = 0;
 
-	void TranspositionTable::init() {
-		s_table = reinterpret_cast<TableEntryCluster*>(malloc(DEFAULT_TABLE_SIZE));
-		assert(s_table != nullptr);
-
-		memset(s_table, 0, DEFAULT_TABLE_SIZE);
-		s_tableSize = DEFAULT_TABLE_SIZE / sizeof(TableEntryCluster);
+	bool TranspositionTable::init() {
+		return s_table || setSize(DEFAULT_SIZE_MB);
 	}
 
-	void TranspositionTable::setSize(uint32_t size) {
-		uint32_t sizeInNodes = size / sizeof(TableEntryCluster);
-		if (s_tableSize == sizeInNodes) {
-			return;
+	bool TranspositionTable::setSize(u32 sizeMB) {
+		if (!sizeMB || sizeMB > MAX_SIZE_MB) {
+			return false;
 		}
 
-		s_table = reinterpret_cast<TableEntryCluster*>(realloc(s_table, size));
-		memset(s_table, 0, DEFAULT_TABLE_SIZE);
+		u32 sizeInNodes = u32(sizeMB * CLUSTERS_PER_MB);
+		if (s_tableSize == sizeInNodes) {
+			return true;
+		}
 
+		auto* table = static_cast<TableEntryCluster*>(calloc(sizeInNodes, sizeof(TableEntryCluster)));
+		if (!table) {
+			return false;
+		}
+
+		free(s_table);
+		s_table = table;
 		s_tableSize = sizeInNodes;
+		return true;
 	}
 
-	void TranspositionTable::destroy() { 
+	u32 TranspositionTable::sizeMB() {
+		return u32(s_tableSize / CLUSTERS_PER_MB);
+	}
+
+	void TranspositionTable::destroy() {
 		if (s_table) {
 			free(s_table);
 			s_table = nullptr;

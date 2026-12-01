@@ -17,6 +17,8 @@
 */
 
 #pragma once
+#include <string_view>
+
 #include "Utils/Types.h"
 
 /*
@@ -24,6 +26,14 @@
 */
 
 namespace options {
+	constexpr inline u32 MAX_MOVE_OVERHEAD = 1000;
+
+	extern u32 g_moveOverhead;
+
+	bool setHashSize(std::string_view value);
+	bool setMoveOverhead(std::string_view value);
+	bool loadConfig(const char* filename);
+
 	// Random mode adds a small value to the moves evaluation, thus increasing the
 	// move choice spreading.
 	extern bool g_randomMode;

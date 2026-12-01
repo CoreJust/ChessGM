@@ -131,8 +131,25 @@ namespace engine {
 		setIncorrectCommandCallback(handleIncorrectCommandXboard);
 		SWITCH_CMD {
 			CASE_CMD_WITH_VARIANT("quit", "q", 0, 0) return false;
-			CASE_CMD("rejected", 0, 2) return false;
+			CASE_CMD("rejected", 0, 9999)
+				if (!args.empty() && args[0] == "option") {
+					break;
+				}
+				return false;
 			IGNORE_CMD("accepted") // The features were accepted
+			CASE_CMD("option", 1, 1) {
+				std::string_view setting = args[0];
+				const size_t equals = setting.find('=');
+				if (equals != std::string_view::npos) {
+					auto name = setting.substr(0, equals);
+					auto value = setting.substr(equals + 1);
+					if ((name == "Hash" && options::setHashSize(value))
+						|| (name == "MoveOverhead" && options::setMoveOverhead(value))) {
+						break;
+					}
+				}
+				io::g_out << "Error (invalid option): " << setting << std::endl;
+			} break;
 			CASE_CMD("new", 0, 0)
 				options::g_isIllegalPosition = false;
 				options::g_randomMode = false;

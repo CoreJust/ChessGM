@@ -71,8 +71,8 @@ namespace engine {
 	// The class of the transposition table. Contains an array of TableEntries and manages it.
 	class TranspositionTable final {
 	public:
-		// Default table size in bytes.
-		constexpr inline static uint32_t DEFAULT_TABLE_SIZE = 256 * 1024 * 1024;
+		constexpr inline static u32 DEFAULT_SIZE_MB = 256;
+		constexpr inline static u32 MAX_SIZE_MB = sizeof(size_t) > 4 ? 4096 : 1024;
 
 	private:
 		static TableEntryCluster* s_table;
@@ -80,8 +80,9 @@ namespace engine {
 		static u16 s_rootAge;
 
 	public:
-		static void init();
-		static void setSize(uint32_t size);
+		static bool init();
+		static bool setSize(u32 sizeMB);
+		static u32 sizeMB();
 		static void destroy();
 
 		INLINE static void setRootAge(const u16 age) {

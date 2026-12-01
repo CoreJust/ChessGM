@@ -1,4 +1,5 @@
-# No Visual Studio build files
+# Build directories
+build/
 x64/
 x86/
 

@@ -18,11 +18,11 @@
 
 #include "Engine.h"
 #include <algorithm>
+#include <cctype>
 
 #include "Utils/CommandHandlingUtils.h"
 #include "Utils/StringUtils.h"
 #include "Search.h"
-#include "TranspositionTable.h"
 
 namespace engine {
 	void uciGo() {
@@ -38,15 +38,30 @@ namespace engine {
 		// Nothing here
 	}
 
+	static bool isOptionName(std::string_view name, std::string_view expected) {
+		return std::equal(name.begin(), name.end(), expected.begin(), expected.end(),
+			[](unsigned char a, unsigned char b) { return tolower(a) == tolower(b); });
+	}
+
 	bool handleUCI(std::string cmd, const std::vector<std::string>& args) {
 		setIncorrectCommandCallback(handleIncorrectCommandUCI);
 		SWITCH_CMD {
 			CASE_CMD_WITH_VARIANT("quit", "q", 0, 0) return false;
 			CASE_CMD("debug", 1, 1) options::g_debugMode = (args[0] == "on"); break;
 			CASE_CMD("isready", 0, 0) io::g_out << "readyok" << std::endl; break;
-			CASE_CMD("setoption", 4, 6) {
-				if (args[0] == "name" && args[1] == "Hash" && args[3] == "value") {
-					engine::TranspositionTable::setSize(atoi(args[4].c_str()));
+			CASE_CMD("setoption", 4, 5) {
+				if (args[0] != "name" || args[args.size() - 2] != "value") {
+					break;
+				}
+
+				if (args.size() == 4 && isOptionName(args[1], "Hash")) {
+					if (!options::setHashSize(args.back())) {
+						io::g_out << "info string Cannot set Hash to " << args.back() << std::endl;
+					}
+				} else if (args.size() == 5 && isOptionName(args[1], "Move") && isOptionName(args[2], "Overhead")) {
+					if (!options::setMoveOverhead(args.back())) {
+						io::g_out << "info string Cannot set Move Overhead to " << args.back() << std::endl;
+					}
 				}
 			} break;
 			IGNORE_CMD("register")

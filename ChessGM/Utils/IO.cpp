@@ -80,16 +80,23 @@ void initForXboard() {
 
 	g_xboardVersion = str_utils::fromString<u32>(args[0]);
 
-	io::g_out << "feature ping=1, setboard=1, playother=0, san=0, usermove=1, time=1, draw=1, reuse=1, analyze=1, myname=\""
+	io::g_out << "feature ping=1 setboard=1 playother=0 san=0 usermove=1 time=1 draw=1 reuse=1 analyze=1 myname=\""
 		<< ENGINE_NAME << " " << ENGINE_VERSION << " by " << AUTHOR_NAME << "\"" << std::endl
 		<< "feature variants=\"normal\"" << std::endl
-		<< "feature ics=1, name=1, pause=1, colors=0, nps=1, done=1" << std::endl;
+		<< "feature option=\"Hash -spin " << engine::TranspositionTable::sizeMB()
+		<< " 1 " << engine::TranspositionTable::MAX_SIZE_MB << "\"" << std::endl
+		<< "feature option=\"MoveOverhead -spin " << options::g_moveOverhead
+		<< " 0 " << options::MAX_MOVE_OVERHEAD << "\"" << std::endl
+		<< "feature ics=1 name=1 pause=1 colors=0 nps=1 done=1" << std::endl;
 }
 
 void initForUCI() {
 	io::g_out << "id name " << ENGINE_NAME << " " << ENGINE_VERSION << std::endl
 		<< "id author " << AUTHOR_NAME << std::endl
-		<< "option name Hash type spin default " << (engine::TranspositionTable::DEFAULT_TABLE_SIZE >> 20) << " min 1 max 4096" << std::endl;
+		<< "option name Hash type spin default " << engine::TranspositionTable::sizeMB()
+		<< " min 1 max " << engine::TranspositionTable::MAX_SIZE_MB << std::endl
+		<< "option name Move Overhead type spin default " << options::g_moveOverhead
+		<< " min 0 max " << options::MAX_MOVE_OVERHEAD << std::endl;
 	io::g_out << "uciok" << std::endl;
 }
 
