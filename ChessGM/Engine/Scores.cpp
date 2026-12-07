@@ -22,58 +22,58 @@
 #define S(mg, eg) Score(mg, eg)
 
 namespace scores {
-	Score TEMPO_SCORE = S(15, 3);
-	const Score KING_SHELTER_NEAR = S(10, 0);
-	const Score KING_SHELTER_FAR = S(5, 0);
+	Score TEMPO_SCORE = S(3, -5);
+	const Score KING_SHELTER_NEAR = S(16, -11);
+	const Score KING_SHELTER_FAR = S(17, -8);
 
 
 	///  PAWNS  ///
 
 	// [number of pawn islands]
 	// A pawn island is a series of pawns each on the next file to the previous
-	Score PAWN_ISLANDS[5] = { Z, Z, S(-3, -3), S(-21, -16), S(-34, -32) };
+	Score PAWN_ISLANDS[5] = { Z, Z, S(-8, -6), S(-30, -11), S(-58, -15) };
 
 	// A pawn that is defended by another pawn.
 	//Score DEFENDED_PAWN = S(12, 12);
-	Score DEFENDED_PAWN[Rank::VALUES_COUNT] = { Z, Z, S(3, 5), S(7, 8), S(13, 15), S(19, 23), S(28, 36), Z };
+	Score DEFENDED_PAWN[Rank::VALUES_COUNT] = { Z, Z, S(3, -2), S(1, -18), S(8, -16), S(23, 4), S(32, 26), Z };
 
 	// Duo pawns are neigbbouring pawns on the same rank
-	Score ISOLATED_PAWN = S(-7, -5);
+	Score ISOLATED_PAWN = S(12, -13);
 
 	// Pawn that cannot be protected by own pawns and cannot safely advance
-	Score BACKWARD_PAWN = S(-9, -9);
+	Score BACKWARD_PAWN = S(-10, -2);
 
 	// Several pawns on the same file
-	Score DOUBLE_PAWN = S(-10, -23);
+	Score DOUBLE_PAWN = S(-16, -28);
 
 	// Pawn distortion is how far are the pawns on the adjacent files from each other
-	Score PAWN_DISTORTION = S(-1, -2);
+	Score PAWN_DISTORTION = S(-10, -8);
 
 	// Bonus for a passed pawn depending on its advancement
 	Score PASSED_PAWN[Rank::VALUES_COUNT] = {
-		Z, S(15, 25), S(22, 30), S(30, 35), S(42, 48), S(55, 65), S(75, 95), Z
+		Z, S(-12, 6), S(-20, 9), S(-5, 24), S(18, 45), S(72, 76), S(94, 102), Z
 	};
 
 	// A rook that supports the passed from behind
 	Score ROOK_BEHIND_PASSED_PAWN = S(12, 28);
 
 	// A passed is blocked with a minor piece
-	Score MINOR_PASSED_BLOCKED = S(-14, -27);
+	Score MINOR_PASSED_BLOCKED = S(-35, -53);
 
 
 	///  MINOR PIECES  ///
 
 	// Bonus for outpost for any minor piece, with multiplicator for knight
-	Score OUTPOST = S(18, 10);
+	Score OUTPOST = S(17, 19);
 
 
 	///  KNIGHT  ///
 
-	Score KNIGHT_REACHABLE_OUTPOST = S(12, 6);
+	Score KNIGHT_REACHABLE_OUTPOST = S(26, 21);
 
 	// Bonus depending on number of possible moves
 	Score KNIGHT_MOBILITY[9] = {
-		S(-86, -118), S(-30, -58), S(-10, -23), S(-2, -9), S(5, 3), S(16, 13), S(25, 20), S(29, 23), S(31, 26)
+		S(-64, -119), S(-14, -52), S(0, -12), S(4, 0), S(6, 3), S(11, 19), S(15, 26), S(22, 21), S(27, 11)
 	};
 
 
@@ -81,36 +81,36 @@ namespace scores {
 
 	// Bonus depending on number of possible moves
 	Score BISHOP_MOBILITY[14] = {
-		S(-58, -90), S(-34, -50), S(-20, -25), S(-11, -14), S(-5, -8), S(0, -3), S(6, 4), S(12, 11), S(18, 19), S(25, 26),
-		S(30, 31), S(35, 35), S(40, 40), S(45, 45)
+		S(-50, -97), S(-31, -54), S(-20, -24), S(-12, -8), S(-1, -1), S(7, 17), S(13, 29), S(18, 33), S(23, 37), S(29, 38),
+		S(33, 36), S(38, 33), S(42, 36), S(46, 38)
 	};
 
 	// Bonus for a pair of different-colored bishops
-	Score BISHOP_PAIR = S(35, 20);
+	Score BISHOP_PAIR = S(31, 63);
 
 	
 	///  ROOK  ///
 
 	// Bonus depending on number of possible moves
 	Score ROOK_MOBILITY[15] = {
-		S(-41, -70), S(-28, -46), S(-17, -25), S(-10, -15), S(-5, -8), S(0, -2), S(6, 5), S(12, 12), S(18, 20), S(25, 27),
-		S(30, 34), S(36, 40), S(41, 47), S(46, 54), S(51, 60)
+		S(-23, -77), S(-16, -59), S(-11, -42), S(-11, -26), S(-10, -9), S(-6, -4), S(2, 1), S(7, 3), S(9, 10), S(14, 17),
+		S(16, 23), S(24, 26), S(32, 30), S(41, 28), S(51, 21)
 	};
 
 	// Bonus for a rook positioned on a file with no pawns
-	Score ROOK_ON_OPEN_FILE = S(26, 10);
+	Score ROOK_ON_OPEN_FILE = S(38, -2);
 
 	// Bonus for a rook positioned on a file without own pawns, but with enemy pawn
-	Score ROOK_ON_SEMIOPEN_FILE = S(14, 6);
+	Score ROOK_ON_SEMIOPEN_FILE = S(16, 3);
 
 
 	///  QUEEN  ///
 
 	// Bonus depending on number of possible moves
 	Score QUEEN_MOBILITY[28] = {
-		S(-35, -55), S(-28, -37), S(-22, -26), S(-17, -19), S(-12, -13), S(-8, -8), S(-4, -4), S(0, 1), S(4, 5), S(8, 10),
-		S(12, 15), S(16, 20), S(20, 24), S(24, 29), S(27, 33), S(31, 38), S(35, 42), S(39, 47), S(43, 51), S(46, 55),
-		S(49, 58), S(53, 62), S(56, 64), S(59, 67), S(62, 71), S(65, 74), S(67, 76), S(70, 80)
+		S(-36, -55), S(-28, -38), S(-20, -28), S(-15, -22), S(-10, -17), S(-7, -11), S(-3, -5), S(-1, 2), S(6, 8), S(7, 16),
+		S(7, 23), S(12, 30), S(18, 38), S(23, 47), S(28, 52), S(34, 55), S(38, 57), S(42, 59), S(46, 61), S(49, 63),
+		S(52, 64), S(56, 66), S(58, 66), S(60, 67), S(62, 70), S(65, 73), S(67, 75), S(70, 80)
 	};
 
 
@@ -144,10 +144,10 @@ namespace scores {
 	Score PIECE_VALUE[PieceType::VALUES_COUNT] = {
 		Z,	// None
 		S(100, 130), // Pawn
-		S(320, 360), // Knight
-		S(350, 390), // Bishop
-		S(550, 650), // Rook
-		S(1050, 1150), // Queen
+		S(334, 346), // Knight
+		S(367, 373), // Bishop
+		S(516, 684), // Rook
+		S(1018, 1182), // Queen
 		Z  // King
 	};
 
@@ -156,58 +156,58 @@ namespace scores {
 		{ Z }, { Z }, // None
 		{ }, { // Pawn
 			 Z,				Z,				Z,				Z,
-			 S(21,  41),	S(28,  54),		S(20,  53),		S(29,  47),
-			 S(14,  29),	S(20,  34),		S(16,  33),		S(24,  26),
-			 S(0,  11),		S(6,  16),		S(5,  15),		S(13,   8),
-			 S(-13,  -2),	S(-5,   2),		S(-6,   1),		S(2,  -5),
-			 S(-7,  -4),	S(2,   2),		S(-11,   0),	S(-8,  -7),
-			 S(-5,   1),	S(1,   7),		S(4,   5),		S(-12,  -1),
+			 S(23, 42),	S(31, 54),		S(24, 53),		S(33, 46),
+			 S(20, 31),	S(25, 34),		S(22, 31),		S(31, 22),
+			 S(8, 14),		S(12, 16),		S(11, 12),		S(21, 1),
+			 S(-6, 1),	S(1, 3),		S(-2, -2),		S(2, -10),
+			 S(-13, -5),	S(-6, 2),		S(-18, 0),	S(-21, -5),
+			 S(-20, -1),	S(1, 9),		S(-11, 11),		S(-30, 7),
 			 Z,				Z,				Z,				Z,
 		}, { }, { // Knight
-			 S(-65,	 -41),	S(-39,	 -20),	S(-28,	 -20),	S(-15,	-15),
-			 S(-43,	 -30),	S(-13,	 -9),	S(2,	 3),	S(11,	5),
-			 S(-18,	 -14),	S(6,	 2),	S(10,	 11),	S(28,	17),
-			 S(-9,	 -7),	S(13,	 6),	S(20,	 17),	S(42,	24),
-			 S(-13,	 -10),	S(8,	 5),	S(15,	 15),	S(37,	23),
-			 S(-33,	 -21),	S(-3,	 2),	S(2,	 11),	S(19,	16),
-			 S(-42,	 -31),	S(-12,	 -9),	S(-2,	 2),	S(10,	3),
-			 S(-56,	 -41),	S(-20,	 -20),	S(-24,	 -20),	S(-21,	-15),
+			 S(-68, -42),	S(-41, -21),	S(-29, -20),	S(-15,	-15),
+			 S(-44, -30),	S(-13,	 -9),	S(2, 4),	S(11, 6),
+			 S(-17, -13),	S(7, 3),	S(11, 12),	S(29, 18),
+			 S(-4, -5),	S(15, 7),	S(21, 18),	S(41, 25),
+			 S(-6, -8),	S(11, 6),	S(16, 16),	S(35, 22),
+			 S(-29, -20),	S(-3, 1),	S(2,	 11),	S(17, 14),
+			 S(-42,	 -31),	S(-14, -10),	S(-5, 0),	S(7, 0),
+			 S(-59, -42),	S(-24, -21),	S(-25, -21),	S(-20, -16),
 		}, { }, { // Bishop
-			 S(-18,	 -24),	S(-18,	 -17),	S(-10,	 -10),	S(-13,	-10),
-			 S(-12,	 -17),	S(1,	 9),	S(1,	 5),	S(0,	1),
-			 S(-7,	 -13),	S(3,	 4),	S(4,	 11),	S(10,	6),
-			 S(-2,	 -11),	S(-8,	 0),	S(10,	 7),	S(17,	13),
-			 S(-2,	 -11),	S(-8,	 1),	S(9,	 7),	S(18,	12),
-			 S(12,	 -11),	S(6,	 5),	S(9,	 12),	S(16,	8),
-			 S(6,	 -17),	S(19,	 9),	S(5,	 5),	S(5,	1),
-			 S(-6,	 -23),	S(-14,	 -16),	S(2,	 -10),	S(-7,	-9),
+			 S(-20, -24),	S(-20, -17),	S(-12, -9),	S(-15, -9),
+			 S(-13, -17),	S(0, 9),	S(0, 5),	S(0, 2),
+			 S(-7, -12),	S(3, 5),	S(5, 11),	S(11, 6),
+			 S(-2, -10),	S(-6, 1),	S(12, 7),	S(19, 12),
+			 S(-3, -11),	S(-7, 1),	S(10, 7),	S(21, 11),
+			 S(10, -12),	S(6,	 5),	S(11, 11),	S(17, 8),
+			 S(5, -18),	S(19,	 9),	S(7, 4),	S(4, 1),
+			 S(-6,	 -23),	S(-12, -16),	S(2,	 -10),	S(-11, -10),
 		}, { }, { // Rook
-			 S(-12,	 0),	S(-5,	 1),	S(2,	 3),	S(-8,	-3),
-			 S(-6,	 6),	S(12,	 5),	S(14,	 7),	S(1,	2),
-			 S(-13,	 4),	S(6,	 3),	S(4,	 5),	S(-10,	-1),
-			 S(-20,	 4),	S(1,	 3),	S(-2,	 5),	S(-26,	0),
-			 S(-21,	 2),	S(0,	 2),	S(-4,	 3),	S(-27,	-3),
-			 S(-18,	 -1),	S(1,	 -2),	S(-1,	 0),	S(-14,	-6),
-			 S(-15,	 -3),	S(-1,	 -4),	S(1,	 -3),	S(-2,	-8),
-			 S(-14,	 -5),	S(-6,	 -5),	S(4,	 -4),	S(9,	-10),
+			 S(-11, 2),	S(-4, 3),	S(2, 5),	S(-7, 0),
+			 S(-4, 9),	S(14, 8),	S(17, 11),	S(5, 7),
+			 S(-10, 7),	S(10, 7),	S(9, 10),	S(-3, 5),
+			 S(-18, 6),	S(4, 6),	S(2, 9),	S(-20, 5),
+			 S(-21,	 2),	S(1, 3),	S(-3, 5),	S(-24, 0),
+			 S(-21, -3),	S(-1, -4),	S(-4, -2),	S(-16, -8),
+			 S(-20, -8),	S(-5, -10),	S(-6, -10),	S(-9, -14),
+			 S(-22, -13),	S(-4, -14),	S(4, -17),	S(-5, -10),
 		}, { }, { // Queen
-			 S(-10,	 -20),	S(-10,	 -15),	S(-8,	 -10),	S(1,	-5),
-			 S(-2,	 -15),	S(-1,	 -8),	S(2,	 0),	S(10,	0),
-			 S(-2,	 -10),	S(0,	 1),	S(3,	 6),	S(7,	6),
-			 S(-2,	 -5),	S(0,	 4),	S(6,	 10),	S(4,	12),
-			 S(-5,	 -5),	S(-4,	 4),	S(3,	 10),	S(1,	12),
-			 S(-4,	 -10),	S(-2,	 0),	S(0,	 5),	S(-2,	6),
-			 S(-1,	 -16),	S(0,	 -9),	S(4,	 -1),	S(1,	-2),
-			 S(-6,	 -20),	S(-5,	 -15),	S(1,	 -10),	S(4,	-6),
+			 S(-9, -19),	S(-10,	 -15),	S(-8,	 -10),	S(2, -4),
+			 S(-1, -14),	S(-1, -7),	S(3, 1),	S(11, 2),
+			 S(0, -9),	S(1, 3),	S(4, 8),	S(9, 8),
+			 S(1, -4),	S(2, 6),	S(8, 12),	S(5, 14),
+			 S(-2, -4),	S(-2, 5),	S(4, 11),	S(1, 13),
+			 S(-2, -10),	S(-2, -1),	S(-1, 4),	S(-5, 5),
+			 S(-1, -17),	S(-3, -11),	S(-2, -5),	S(1,	-2),
+			 S(-6, -21),	S(-9, -18),	S(-5, -15),	S(0, -12),
 		}, { }, { // King
-			 S(-71,	 -60),	S(-67,	 -43),	S(-77,	 -39),	S(-79,	-35),
-			 S(-81,	 -46),	S(-77,	 -23),	S(-87,	 -18),	S(-84,	-14),
-			 S(-81,	 -39),	S(-77,	 -17),	S(-87,	 -3),	S(-84,	1),
-			 S(-71,	 -34),	S(-67,	 -12),	S(-72,	 2),	S(-69,	11),
-			 S(-56,	 -35),	S(-52,	 -12),	S(-62,	 2),	S(-64,	11),
-			 S(-41,	 -41),	S(-42,	 -19),	S(-47,	 -4),	S(-49,	0),
-			 S(-6,	 -47),	S(-2,	 -25),	S(-27,	 -21),	S(-28,	-17),
-			 S(21,	 -66),	S(36,	 -49),	S(3,	 -45),	S(-7,	-41),
+			 S(-73, -61),	S(-69, -43),	S(-79, -39),	S(-81, -35),
+			 S(-83, -46),	S(-79, -23),	S(-88, -18),	S(-85, -15),
+			 S(-82, -39),	S(-78, -17),	S(-88, -4),	S(-85, -1),
+			 S(-72, -33),	S(-68, -12),	S(-73, 1),	S(-70, 9),
+			 S(-55, -33),	S(-52, -11),	S(-63, 1),	S(-65, 10),
+			 S(-36, -37),	S(-40, -17),	S(-47,	 -4),	S(-50, 0),
+			 S(1, -44),	S(4, -23),	S(-25, -20),	S(-29, -17),
+			 S(18, -70),	S(36,	 -49),	S(7, -44),	S(-5, -44),
 		}
 	};
 

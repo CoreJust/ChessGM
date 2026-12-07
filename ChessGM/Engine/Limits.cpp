@@ -95,14 +95,14 @@ namespace engine {
 	}
 
 	void Limits::computeIncrementalTimeLimits(const time_t msLeft) noexcept {
-		constexpr u32 GAME_LENGTH_FACTOR = 40;
+		constexpr u32 GAME_LENGTH_FACTOR = 30;
 
 		time_t msPerMove = msLeft
 			? std::min(m_incTime + (msLeft / GAME_LENGTH_FACTOR), msLeft)
 			: m_incTime + m_baseTime / GAME_LENGTH_FACTOR;
 
-		m_softBreak = m_start + msPerMove / 2;
-		m_hardBreak = m_start + time_t(msPerMove * 0.9);
+		m_softBreak = m_start + time_t(msPerMove * 0.8);
+		m_hardBreak = m_start + time_t(msPerMove * 0.96);
 	}
 
 	void Limits::computeExactTimePerMove(const time_t msLeft) noexcept {

@@ -131,7 +131,7 @@ namespace engine {
 			// Checking if the old main entry must be replaced
 			if (
 				mainEntry.type == 0 // If type is 0 then it is a never-used empty entry
-				|| mainEntry.age <= s_rootAge // The entry already aged
+				|| mainEntry.age + 4 <= s_rootAge // The entry already aged
 				|| depth > mainEntry.depth // A more deep searched entry is prefered
 				|| (depth == mainEntry.depth						// If the entry is as deep as an already found
 					&& (type & PV) >= (mainEntry.type & PV)			// and it is not a Non-PV node while the written one is PV

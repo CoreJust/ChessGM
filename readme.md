@@ -15,7 +15,7 @@ The engine is developed as a hobby.
 6) Principal Variation Search
 7) Futility Pruning
 8) Razoring
-9) Null Move Pruning with verification and a shallow lone-minor guard
+9) Null Move Pruning
 10) Late Move Reduction
 11) Shallow Depth SEE Pruning
 12) History Leaf Pruning
@@ -39,8 +39,8 @@ The engine is developed as a hobby.
 7) Separate evaluation functions for some endgames (KXK, KPsKPs, KBNK, drawish endgames)
 8) Occupied and reachable knight outposts
 
-## Engine power
-Estimated elo: 2 692 (computed with Bayeselo).
+## Engine strength
+Estimated elo: 2 810.
 
 ## Contents
 * ChessGM/ - the source files

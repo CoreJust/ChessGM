@@ -1,38 +1,38 @@
 ###  ChessMaster2023 by Ilyin Yegor changelog  ###
 
+###  Version 0.7.1  ###
+	* 09.12.2026
+
+	* Tuned search constants | + ~41 elo
+	* Tuned evaluation constants | + ~71 elo
+
+	* Power: 2810 elo
+
 ###  Version 0.7.0  ###
 	* 07.12.2026
 
-	* Early search and evaluation update | + ~113 elo
-	  Added piece mobility, occupied knight and bishop outposts, and bonuses for rooks on
-	  open and semi-open files. Updated pawn endgame evaluation and quiet-move counting.
+	* Mobility + Knight and bishop outposts + Rook file bonuses + Pawn endgames + Quiet-move counting | + ~109 elo
 	* King pawn shelter | + ~5 elo
-	* Quiet-move history and fifty-move-aware transposition keys | + ~7 elo
-	* Corrected transposition-table bound handling | + ~20 elo
-	* Reused main transposition-table entries in quiescence search | + ~17 elo
-	* Quiet-move ordering based on gravity history updates | + ~8 elo
-	* Late-move reductions based on search depth and move count | + ~3 elo
-	* Capture ProbCut | + ~9 elo
-	* Selective null-move verification | + ~9 elo
-	* Piece-square table tuning in two passes | + ~38 elo
+	* Quiet-move history + Fifty-move rule in transposition table keys | + ~7 elo
+	* Fixed transposition table bounds | + ~20 elo
+	* Main transposition table in quiescence search | + ~17 elo
+	* Gravity history for quiet moves | + ~8 elo
+	* LMR by depth and move count | + ~3 elo
+	* Capture ProbCut | + ~8 elo
+	* Selective null-move verification | + ~8 elo
+	* Piece-Square Table tuning (two passes) | + ~37 elo
 	* Combined slider attacker lookups | + ~9 elo
-	* Bonus for knights that can reach a safe, pawn-supported outpost | + ~10 elo
-	* Shallow null-move guard for a side with one minor and no rook or queen | + ~10 elo
+	* Safe, reachable pawn-supported knight outposts | + ~9 elo
+	* Shallow null-move guard with one minor and no major pieces | + ~9 elo
+	* Continuation history + Scaled quiet-move history updates | + ~11 elo
+	* SEE early exits + Skipped static evaluation in quiescence while in check | + ~3 elo
+	* Reused pin and check-blocker data after null moves | + ~1 elo
 
-	* Added continuation history and scaled quiet-move history updates.
-	* Added early exits to static exchange evaluation and skipped static evaluation
-	  in quiescence while in check.
-	* Reused pin and check-blocker information after a null move.
-	* Improved UCI clock handling and new-game resets. Added UCI Hash (default 256 MiB)
-	  and Move Overhead options.
-	* Renamed the engine from ChessMaster2023 to ChessGM.
-	* Moved the build to CMake and added an optional ChessGM.cfg startup file.
+	* UCI clock handling and new-game resets + Hash (default 256 MiB) and Move Overhead options
+	* Renamed ChessMaster2023 to ChessGM
+	* CMake build + Optional ChessGM.cfg startup file
 
-	* The gains above are approximate shares normalized to the measured +258 BayesElo
-	  against 0.6.1 over 4,000 games at 1 s + 0.1 s per move. They use earlier matches
-	  against different baselines. Changes tested together share one estimate.
-
-	* Power: ~2692 elo
+	* Power: 2698 elo
 
 
 

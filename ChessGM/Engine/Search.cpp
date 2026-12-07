@@ -42,7 +42,7 @@ namespace engine {
 	constexpr Depth NULLMOVE_FULL_VERIFICATION_DEPTH = 8;
 	constexpr Value NULLMOVE_VERIFICATION_MARGIN = 200;
 	constexpr Depth MIN_LMR_DEPTH = 3;
-	constexpr Depth MAX_LOW_DEPTH_SEE_PRUNING_DEPTH = 3;
+	constexpr Depth MAX_LOW_DEPTH_SEE_PRUNING_DEPTH = 4;
 	constexpr Depth MIN_PROBCUT_DEPTH = 6;
 	constexpr Depth PROBCUT_DEPTH_REDUCTION = 4;
 	constexpr Value PROBCUT_MARGIN = 200;
