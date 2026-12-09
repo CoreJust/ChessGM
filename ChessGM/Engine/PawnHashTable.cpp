@@ -22,7 +22,7 @@
 #include "Scores.h"
 
 namespace engine {
-    PawnHashEntry PawnHashTable::s_table[1 << PAWN_HASH_TABLE_SIZE_LOG2];
+    thread_local PawnHashEntry PawnHashTable::s_table[1 << PAWN_HASH_TABLE_SIZE_LOG2];
 
     void PawnHashTable::init() {
 		reset();
@@ -36,11 +36,14 @@ namespace engine {
         const BitBoard wpawns = board.byPiece(Piece::PAWN_WHITE);
         const BitBoard bpawns = board.byPiece(Piece::PAWN_BLACK);
 
-        Hash hash = (wpawns ^ bpawns) >> 8; // Only 48 bits matter
-        hash = (hash ^ (hash >> PAWN_HASH_TABLE_SIZE_LOG2) ^ (hash >> (PAWN_HASH_TABLE_SIZE_LOG2 * 2)) ^ (hash >> (PAWN_HASH_TABLE_SIZE_LOG2 * 3)));
-        hash &= (1 << PAWN_HASH_TABLE_SIZE_LOG2) - 1;
+        // Mix each color's pawn squares separately before taking the high index bits.
+        constexpr Hash whitePawnHashMultiplier = 0x9e3779b97f4a7c15ull;
+        constexpr Hash blackPawnHashMultiplier = 0xd6e8feb86659fd93ull;
+        const Hash whiteHash = (Hash(wpawns) >> 8) * whitePawnHashMultiplier;
+        const Hash blackHash = (Hash(bpawns) >> 8) * blackPawnHashMultiplier;
+        const Hash index = (whiteHash ^ blackHash) >> (64 - PAWN_HASH_TABLE_SIZE_LOG2);
 
-        PawnHashEntry& entry = s_table[hash];
+        PawnHashEntry& entry = s_table[index];
         if (entry.pawns[Color::WHITE] == wpawns && entry.pawns[Color::BLACK] == bpawns) {
             return entry;
         }

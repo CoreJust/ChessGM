@@ -65,16 +65,6 @@ void BitBoard::init() noexcept {
 		for (i32 j = i - 7; j >= 0 && (j & 7) > 0; j -= 7) s_directionBits[i][Direction::DOWNRIGHT] |= (1ull << j);
 		for (i32 j = i - 9; j >= 0 && (j & 7) < 7; j -= 9) s_directionBits[i][Direction::DOWNLEFT] |= (1ull << j);
 		for (i32 j = i + 7; j < 64 && (j & 7) < 7; j += 7) s_directionBits[i][Direction::UPLEFT] |= (1ull << j);
-
-		s_threeFilesForward[Color::WHITE][i] |= s_directionBits[i][Direction::UP];
-		s_threeFilesForward[Color::BLACK][i] |= s_directionBits[i][Direction::DOWN];
-		if (i.getFile() != File::A) {
-			s_threeFilesForward[Color::WHITE][i] |= s_directionBits[i.shift(Direction::LEFT)][Direction::UP];
-			s_threeFilesForward[Color::BLACK][i] |= s_directionBits[i.shift(Direction::LEFT)][Direction::DOWN];
-		} if (i.getFile() != File::H) {
-			s_threeFilesForward[Color::WHITE][i] |= s_directionBits[i.shift(Direction::RIGHT)][Direction::UP];
-			s_threeFilesForward[Color::BLACK][i] |= s_directionBits[i.shift(Direction::RIGHT)][Direction::DOWN];
-		}
 	}
 
 	for (File file : File::iter()) {
@@ -85,6 +75,17 @@ void BitBoard::init() noexcept {
 		const BitBoard sqBB = BitBoard::fromSquare(i);
 		s_pawnAttacks[Color::WHITE][i] = sqBB.pawnAttackedSquares<Color::WHITE>();
 		s_pawnAttacks[Color::BLACK][i] = sqBB.pawnAttackedSquares<Color::BLACK>();
+
+		// Both adjacent files must have their directional rays initialized.
+		s_threeFilesForward[Color::WHITE][i] |= s_directionBits[i][Direction::UP];
+		s_threeFilesForward[Color::BLACK][i] |= s_directionBits[i][Direction::DOWN];
+		if (i.getFile() != File::A) {
+			s_threeFilesForward[Color::WHITE][i] |= s_directionBits[i.shift(Direction::LEFT)][Direction::UP];
+			s_threeFilesForward[Color::BLACK][i] |= s_directionBits[i.shift(Direction::LEFT)][Direction::DOWN];
+		} if (i.getFile() != File::H) {
+			s_threeFilesForward[Color::WHITE][i] |= s_directionBits[i.shift(Direction::RIGHT)][Direction::UP];
+			s_threeFilesForward[Color::BLACK][i] |= s_directionBits[i.shift(Direction::RIGHT)][Direction::DOWN];
+		}
 
 		s_adjacentFilesForward[Color::WHITE][i] = s_adjacentFiles[i.getFile()] & s_threeFilesForward[Color::WHITE][i];
 		s_adjacentFilesForward[Color::BLACK][i] = s_adjacentFiles[i.getFile()] & s_threeFilesForward[Color::BLACK][i];

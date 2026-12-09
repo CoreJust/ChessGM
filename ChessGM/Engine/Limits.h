@@ -80,6 +80,7 @@ namespace engine {
 		// Hard limit is the time when the search is stopped no matter what
 		bool isHardLimitBroken() const noexcept;
 
+		NodesCount nodesLimit() const noexcept { return m_nodesLimit; }
 		bool isNodesLimitBroken(const NodesCount nodes) const noexcept;
 		bool isDepthLimitBroken(const Depth depth) const noexcept;
 	};

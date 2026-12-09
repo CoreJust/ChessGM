@@ -17,14 +17,21 @@
 */
 
 #include "Options.h"
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <iostream>
+#include <optional>
 
+#include "Syzygy.h"
 #include "TranspositionTable.h"
 
 namespace options {
 	u32 g_moveOverhead = 0;
+	u32 g_threads = 4;
+	bool g_ownBook = false;
+	std::string g_bookFile;
+	std::string g_syzygyPath;
 
 	bool g_randomMode = false; 
 	bool g_forceMode = false;
@@ -62,12 +69,82 @@ namespace options {
 		return true;
 	}
 
+	bool setThreads(std::string_view value) {
+		u32 threads;
+		if (!parseUnsigned(value, threads) || threads == 0 || threads > MAX_THREADS) {
+			return false;
+		}
+
+		g_threads = threads;
+		return true;
+	}
+
+	bool setThreadLimit(std::string_view value) {
+		u32 limit;
+		if (!parseUnsigned(value, limit) || limit == 0) {
+			return false;
+		}
+
+		g_threads = std::min(limit, MAX_THREADS);
+		return true;
+	}
+
+	bool setOwnBook(std::string_view value) {
+		if (value != "true" && value != "false") {
+			return false;
+		}
+
+		g_ownBook = value == "true";
+		return true;
+	}
+
+	bool setBookFile(std::string_view value) {
+		if (value.find('\0') != std::string_view::npos) {
+			return false;
+		}
+
+		g_bookFile = value == "<empty>" ? std::string_view() : value;
+		return true;
+	}
+
+	bool setSyzygyPath(std::string_view value) {
+		if (value.find('\0') != std::string_view::npos) {
+			return false;
+		}
+
+		g_syzygyPath = value == "<empty>" ? std::string_view() : value;
+		syzygy::setPath(g_syzygyPath);
+		return true;
+	}
+
 	static std::string_view trim(std::string_view value) {
 		constexpr std::string_view whitespace = " \t\r";
 		size_t start = value.find_first_not_of(whitespace);
 		return start == std::string_view::npos
 			? std::string_view()
 			: value.substr(start, value.find_last_not_of(whitespace) - start + 1);
+	}
+
+	static std::optional<std::string_view> parseConfigPath(std::string_view value) {
+		value = trim(value);
+		if (value.starts_with('"')) {
+			const auto closingQuote = value.find('"', 1);
+			if (closingQuote == std::string_view::npos) {
+				return std::nullopt;
+			}
+
+			const auto tail = trim(value.substr(closingQuote + 1));
+			if (!tail.empty() && !tail.starts_with('#')) {
+				return std::nullopt;
+			}
+			return value.substr(1, closingQuote - 1);
+		}
+
+		value = trim(value.substr(0, value.find('#')));
+		if (value.find('"') != std::string_view::npos) {
+			return std::nullopt;
+		}
+		return value;
 	}
 
 	bool loadConfig(const char* filename) {
@@ -89,8 +166,17 @@ namespace options {
 				auto name = trim(setting.substr(0, equals));
 				auto value = trim(setting.substr(equals + 1));
 				if ((name == "Hash" && setHashSize(value))
-					|| (name == "MoveOverhead" && setMoveOverhead(value))) {
+					|| (name == "MoveOverhead" && setMoveOverhead(value))
+					|| (name == "Threads" && setThreads(value))
+					|| (name == "OwnBook" && setOwnBook(value))) {
 					continue;
+				}
+				// Parse paths from the original line so a quoted path can contain '#'.
+				if (name == "BookFile" || name == "SyzygyPath") {
+					auto path = parseConfigPath(std::string_view(line).substr(line.find('=') + 1));
+					if (path && (name == "BookFile" ? setBookFile(*path) : setSyzygyPath(*path))) {
+						continue;
+					}
 				}
 			}
 

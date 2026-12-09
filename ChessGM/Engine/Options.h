@@ -17,6 +17,7 @@
 */
 
 #pragma once
+#include <string>
 #include <string_view>
 
 #include "Utils/Types.h"
@@ -27,11 +28,22 @@
 
 namespace options {
 	constexpr inline u32 MAX_MOVE_OVERHEAD = 1000;
+	constexpr inline u32 MAX_THREADS = 16;
 
 	extern u32 g_moveOverhead;
+	extern u32 g_threads;
+	extern bool g_ownBook;
+	extern std::string g_bookFile;
+	extern std::string g_syzygyPath;
+
+	bool setOwnBook(std::string_view value);
+	bool setBookFile(std::string_view value);
+	bool setSyzygyPath(std::string_view value);
 
 	bool setHashSize(std::string_view value);
 	bool setMoveOverhead(std::string_view value);
+	bool setThreads(std::string_view value);
+	bool setThreadLimit(std::string_view value);
 	bool loadConfig(const char* filename);
 
 	// Random mode adds a small value to the moves evaluation, thus increasing the

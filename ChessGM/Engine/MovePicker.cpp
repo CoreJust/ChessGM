@@ -19,12 +19,12 @@
 #include "MovePicker.h"
 
 namespace engine {
-	uint32_t s_historyTries[Piece::VALUES_COUNT][Square::VALUES_COUNT];
-	uint32_t s_historySuccesses[Piece::VALUES_COUNT][Square::VALUES_COUNT];
-	Value MovePicker::s_quietHistory[Color::VALUES_COUNT][Square::VALUES_COUNT][Square::VALUES_COUNT];
-	MovePicker::ContinuationHistory MovePicker::s_continuationHistory[PieceType::VALUES_COUNT][Square::VALUES_COUNT];
+	thread_local uint32_t s_historyTries[Piece::VALUES_COUNT][Square::VALUES_COUNT];
+	thread_local uint32_t s_historySuccesses[Piece::VALUES_COUNT][Square::VALUES_COUNT];
+	thread_local Value MovePicker::s_quietHistory[Color::VALUES_COUNT][Square::VALUES_COUNT][Square::VALUES_COUNT];
+	thread_local MovePicker::ContinuationHistory MovePicker::s_continuationHistory[PieceType::VALUES_COUNT][Square::VALUES_COUNT];
 
-	SearchStack MovePicker::s_noSS { 
+	const SearchStack MovePicker::s_noSS {
 		.firstKiller = Move::makeNullMove(), 
 		.secondKiller = Move::makeNullMove(),
 		.previousTo = Square::NO_POS

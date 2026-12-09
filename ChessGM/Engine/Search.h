@@ -46,6 +46,8 @@
 *		19) Internal Iterative Deepening
 */
 
+namespace syzygy { struct ProbeStats; }
+
 namespace engine {
 	enum class NodeType : ufast8 {
 		NON_PV = 0,
@@ -72,7 +74,7 @@ namespace engine {
 	NodesCount perft(Board& board, const Depth depth);
 
 	// The main search function used to find the best move
-	SearchResult rootSearch(Board& board);
+	SearchResult rootSearch(Board& board, syzygy::ProbeStats* tablebaseStats = nullptr);
 
 	// The general search function
 	template<NodeType NT = NodeType::PV>

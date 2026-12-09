@@ -26,6 +26,7 @@ namespace engine {
 	TableEntryCluster* TranspositionTable::s_table = nullptr;
 	uint32_t TranspositionTable::s_tableSize = 0;
 	u16 TranspositionTable::s_rootAge = 0;
+	std::array<TranspositionTable::Stripe, 4096> TranspositionTable::s_stripes {};
 
 	bool TranspositionTable::init() {
 		return s_table || setSize(DEFAULT_SIZE_MB);

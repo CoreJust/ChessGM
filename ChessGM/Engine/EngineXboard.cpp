@@ -89,17 +89,13 @@ namespace engine {
 		g_limits = Limits();
 		options::g_postMode = true;
 
-		while (true) {
+		while (options::g_analyzeMode) {
 			rootSearch(g_board);
 
-			if (options::g_analyzeMode) {
-				if (io::hasCommandsInQueue()) {
-					std::vector<std::string> args;
-					std::string cmd = io::getCommand(args, true);
-					handleXboard(cmd, args);
-				}
-			} else {
-				break;
+			while (options::g_analyzeMode && io::hasCommandsInQueue()) {
+				std::vector<std::string> args;
+				std::string cmd = io::getCommand(args, true);
+				handleXboard(std::move(cmd), args);
 			}
 		}
 	}
@@ -132,7 +128,7 @@ namespace engine {
 		SWITCH_CMD {
 			CASE_CMD_WITH_VARIANT("quit", "q", 0, 0) return false;
 			CASE_CMD("rejected", 0, 9999)
-				if (!args.empty() && args[0] == "option") {
+				if (!args.empty() && (args[0] == "option" || args[0] == "smp")) {
 					break;
 				}
 				return false;
@@ -149,6 +145,11 @@ namespace engine {
 					}
 				}
 				io::g_out << "Error (invalid option): " << setting << std::endl;
+			} break;
+			CASE_CMD("cores", 1, 1) {
+				if (!options::setThreadLimit(args[0])) {
+					io::g_out << "Error (invalid cores): " << args[0] << std::endl;
+				}
 			} break;
 			CASE_CMD("new", 0, 0)
 				options::g_isIllegalPosition = false;
@@ -241,6 +242,9 @@ namespace engine {
 		};
 
 		if (!isOneOf(cmd, s_acceptedCommands)) {
+			if (cmd == "cores" && options::g_analyzeMode) {
+				engine::stopSearching();
+			}
 			io::pushCommand(std::move(cmd), args);
 			return;
 		}
@@ -250,7 +254,7 @@ namespace engine {
 		}
 
 		if (cmd == "q" || cmd == "quit") {
-			exit(0);
+			quitFromSearch();
 		} else { // do, undo, ?
 			engine::stopSearching();
 			if (cmd != "?") {

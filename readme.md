@@ -23,6 +23,7 @@ The engine is developed as a hobby.
 14) Aspiration Window
 15) Internal Iterative Deepening
 16) Capture ProbCut
+17) Lazy SMP
 
 * Quiescence search:
 1) Captures, promotions, checks and check evasions
@@ -40,7 +41,7 @@ The engine is developed as a hobby.
 8) Occupied and reachable knight outposts
 
 ## Engine strength
-Estimated elo: 2 810.
+Estimated elo: 2 927.
 
 ## Contents
 * ChessGM/ - the source files
@@ -63,6 +64,23 @@ Edit `ChessGM.cfg` and pass its path when starting the engine:
 ```
 
 Protocol settings override the startup values for the current process. The configuration file is optional.
+
+
+### Search threads
+
+`Threads` in `ChessGM.cfg` defaults to 4 and accepts 1–16. UCI uses `setoption name Threads value N`. XBoard/WinBoard uses `cores N` and caps the count at 16.
+
+### Opening book
+
+In `ChessGM.cfg`, enable `OwnBook` and set `BookFile` to a Polyglot `.bin` file.
+
+### Syzygy endgame tablebases
+
+In `ChessGM.cfg`, set `SyzygyPath` to the folder containing your `.rtbw` and `.rtbz` files. Leave it empty to disable tablebases.
+
+```text
+setoption name SyzygyPath value C:\Chess Tables\3-4-5
+```
 
 
 # License

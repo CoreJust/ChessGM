@@ -31,10 +31,10 @@
 namespace engine {
 	// Used in history heuristic
 	// s_historyTries is the number of times the move was made during the search
-	extern uint32_t s_historyTries[Piece::VALUES_COUNT][Square::VALUES_COUNT];
+	extern thread_local uint32_t s_historyTries[Piece::VALUES_COUNT][Square::VALUES_COUNT];
 
 	// s_historySuccesses is the number of times the move triggered a successful cut
-	extern uint32_t s_historySuccesses[Piece::VALUES_COUNT][Square::VALUES_COUNT];
+	extern thread_local uint32_t s_historySuccesses[Piece::VALUES_COUNT][Square::VALUES_COUNT];
 
 	// Does not generate the moves, only sorts them and picks the best ones.
 	class MovePicker final {
@@ -57,9 +57,9 @@ namespace engine {
 		constexpr inline static u32 HISTORY_TRY_ADD = 2;
 
 	private:
-		static SearchStack s_noSS;
-		static Value s_quietHistory[Color::VALUES_COUNT][Square::VALUES_COUNT][Square::VALUES_COUNT];
-		static ContinuationHistory s_continuationHistory[PieceType::VALUES_COUNT][Square::VALUES_COUNT];
+		static const SearchStack s_noSS;
+		static thread_local Value s_quietHistory[Color::VALUES_COUNT][Square::VALUES_COUNT][Square::VALUES_COUNT];
+		static thread_local ContinuationHistory s_continuationHistory[PieceType::VALUES_COUNT][Square::VALUES_COUNT];
 
 	private:
 		Move* m_first;
@@ -77,7 +77,7 @@ namespace engine {
 			MoveList& moves, 
 			const Depth ply,
 			const Move tableMove = Move::makeNullMove(),
-			SearchStack* ss = &s_noSS,
+			const SearchStack* ss = &s_noSS,
 			const ContinuationHistory* continuation = nullptr
 		) noexcept : m_first(moves.begin()), m_end(moves.end()) {
 			for (Move* move = m_first; move < m_end; ++move) {

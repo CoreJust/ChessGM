@@ -1,5 +1,16 @@
 ###  ChessMaster2023 by Ilyin Yegor changelog  ###
 
+###  Version 0.8.0  ###
+	* Fixed forward pawn masks used by passed and backward pawn evaluation | + ~7 elo
+	* Syzygy endgame tablebases with Fathom | + 18 elo
+	* Lazy SMP with 4 threads by default | + 77 elo
+	* Avoid locking on shared transposition table probes | + 13 elo
+
+	* Improved pawn cache indexing
+	* Opt-in Polyglot opening books and Syzygy config support (disabled by default)
+
+	* Power: ~2927 elo
+
 ###  Version 0.7.1  ###
 	* 09.12.2026
 

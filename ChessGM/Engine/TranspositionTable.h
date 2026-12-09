@@ -17,12 +17,16 @@
 */
 
 #pragma once
+#include <array>
+#include <atomic>
+#include <mutex>
+
 #include "Chess/Defs.h"
 #include "Scores.h"
 
 /*
 *	TranspositionTable(.h/.cpp) contains the implementation of, well, transposition table.
-* 
+*
 *	A transposition table is a hash table used to store search hash:
 *		the score, the best move, some data to correctly use those two.
 */
@@ -41,12 +45,12 @@ namespace engine {
 
 	// A single record in the transposition table
 	struct TableEntry final {
-		Hash hash;	 //	8b | Used to ensure that the found position in the table is what we looked for
-		u16 move;	 //	2b | The best move (only the move data without its score)
-		Value value; // 2b | The found position value
-		u16 age;	 // 2b | The age of the entry is used to replace the old nodes that cannot be used anymore. Actually, it is the move count of the position
-		u8 depth;	 // 1b | The depth where the entry was recorded
-		EntryType type; // 1b | The type of the entry, allows to understand when to use/replace the node
+		alignas(std::atomic_ref<Hash>::required_alignment) Hash hash;	 //	8b | Used to ensure that the found position in the table is what we looked for
+		alignas(std::atomic_ref<u16>::required_alignment) u16 move;	     //	2b | The best move (only the move data without its score)
+		alignas(std::atomic_ref<Value>::required_alignment) Value value; // 2b | The found position value
+		alignas(std::atomic_ref<u16>::required_alignment) u16 age;	     // 2b | The age of the entry is used to replace the old nodes that cannot be used anymore. Actually, it is the move count of the position
+		alignas(std::atomic_ref<u8>::required_alignment) u8 depth;	     // 1b | The depth where the entry was recorded
+		alignas(std::atomic_ref<EntryType>::required_alignment) EntryType type; // 1b | The type of the entry, allows to understand when to use/replace the node
 
 		CM_PURE constexpr bool isPvNode() const noexcept {
 			return type & PV;
@@ -80,6 +84,48 @@ namespace engine {
 		static TableEntryCluster* s_table;
 		static uint32_t s_tableSize;
 		static u16 s_rootAge;
+		static inline bool s_concurrent = false;
+		struct Stripe final {
+			std::mutex writer;
+			std::atomic<u64> sequence { 0 };
+		};
+		static std::array<Stripe, 4096> s_stripes;
+
+		template<class T>
+		static T loadField(T& field) noexcept {
+			return std::atomic_ref<T>(field).load(std::memory_order_relaxed);
+		}
+
+		static TableEntry loadEntry(TableEntry& entry, Hash hash) noexcept {
+			return TableEntry {
+				.hash = hash,
+				.move = loadField(entry.move),
+				.value = loadField(entry.value),
+				.age = loadField(entry.age),
+				.depth = loadField(entry.depth),
+				.type = loadField(entry.type)
+			};
+		}
+
+		static void writeEntry(TableEntry& entry, const TableEntry& value, Stripe* stripe) noexcept {
+			if (!stripe) {
+				entry = value;
+				return;
+			}
+
+			const u64 sequence = stripe->sequence.load(std::memory_order_relaxed);
+			stripe->sequence.store(sequence + 1, std::memory_order_relaxed);
+			// A reader that sees any of the stores below must also see the odd
+			// sequence or a later value at its final sequence check.
+			std::atomic_thread_fence(std::memory_order_release);
+			std::atomic_ref(entry.hash).store(value.hash, std::memory_order_relaxed);
+			std::atomic_ref(entry.move).store(value.move, std::memory_order_relaxed);
+			std::atomic_ref(entry.value).store(value.value, std::memory_order_relaxed);
+			std::atomic_ref(entry.age).store(value.age, std::memory_order_relaxed);
+			std::atomic_ref(entry.depth).store(value.depth, std::memory_order_relaxed);
+			std::atomic_ref(entry.type).store(value.type, std::memory_order_relaxed);
+			stripe->sequence.store(sequence + 2, std::memory_order_release);
+		}
 
 	public:
 		static bool init();
@@ -92,41 +138,81 @@ namespace engine {
 			s_rootAge = age;
 		}
 
-		// Looks for the record in the table
-		// Returns an entry if it was found and nullptr otherwise
-		CM_PURE static TableEntry* probe(const Hash hash) noexcept {
-			assert(s_tableSize != 0);
-
-			TableEntryCluster* entry = &s_table[hash % s_tableSize];
-			return entry->mainEntry.hash == hash
-					? &entry->mainEntry
-				: entry->auxEntry.hash == hash
-					? &entry->auxEntry
-					: nullptr;
+		// Configure before starting helpers and after joining them.
+		static void setConcurrent(bool enabled) noexcept {
+			s_concurrent = enabled;
 		}
 
-		// The main slot stores mate scores relative to the position.
-		CM_PURE static const TableEntry* probeMain(const Hash hash) noexcept {
+		// In concurrent searches, the caller owns the snapshot.
+		template<bool MainOnly = false>
+		CM_PURE static const TableEntry* probe(const Hash hash, TableEntry& snapshot) {
 			assert(s_tableSize != 0);
 
-			const TableEntry& entry = s_table[hash % s_tableSize].mainEntry;
-			return entry.hash == hash ? &entry : nullptr;
+			const uint32_t index = hash % s_tableSize;
+			TableEntryCluster& cluster = s_table[index];
+			if (!s_concurrent) {
+				return cluster.mainEntry.hash == hash
+					? &cluster.mainEntry
+					: !MainOnly && cluster.auxEntry.hash == hash
+						? &cluster.auxEntry
+						: nullptr;
+			}
+
+			const auto& sequence = s_stripes[index % s_stripes.size()].sequence;
+			const u64 before = sequence.load(std::memory_order_acquire);
+			if (before & 1) {
+				return nullptr;
+			}
+
+			TableEntry* entry = loadField(cluster.mainEntry.hash) == hash
+				? &cluster.mainEntry
+				: !MainOnly && loadField(cluster.auxEntry.hash) == hash
+					? &cluster.auxEntry
+					: nullptr;
+			if (!entry) {
+				return nullptr;
+			}
+
+			const TableEntry result = loadEntry(*entry, hash);
+			// If any field came from a later writer, this pairs with its
+			// release fence and forces the final check to reject the snapshot.
+			std::atomic_thread_fence(std::memory_order_acquire);
+			if (sequence.load(std::memory_order_relaxed) != before) {
+				return nullptr;
+			}
+			snapshot = result;
+			return &snapshot;
 		}
 
 		// Naive Always-Replace strategy
 		INLINE static void tryRecord(
-			const EntryType type, 
+			const EntryType type,
 			const Hash hash,
 			const u16 move,
-			Value value, 
-			const u16 age, 
-			const u8 depth, 
+			Value value,
+			const u16 age,
+			const u8 depth,
 			const Depth ply
 		) {
 			assert(s_tableSize != 0);
 
-			TableEntryCluster* entry = &s_table[hash % s_tableSize];
-			TableEntry& mainEntry = entry->mainEntry;
+			const uint32_t index = hash % s_tableSize;
+			Stripe* stripe = s_concurrent ? &s_stripes[index % s_stripes.size()] : nullptr;
+			std::unique_lock<std::mutex> lock;
+			TableEntryCluster* entry = &s_table[index];
+			TableEntry snapshot;
+			if (stripe) {
+				lock = std::unique_lock(stripe->writer);
+				snapshot = TableEntry {
+					.hash = loadField(entry->mainEntry.hash),
+					.move = 0,
+					.value = 0,
+					.age = loadField(entry->mainEntry.age),
+					.depth = loadField(entry->mainEntry.depth),
+					.type = loadField(entry->mainEntry.type)
+				};
+			}
+			const TableEntry& mainEntry = stripe ? snapshot : entry->mainEntry;
 
 			// Checking if the old main entry must be replaced
 			if (
@@ -145,9 +231,9 @@ namespace engine {
 					}
 				}
 
-				new(&mainEntry) TableEntry { .hash = hash, .move = move, .value = value, .age = age, .depth = depth, .type = type };
+				writeEntry(entry->mainEntry, TableEntry { .hash = hash, .move = move, .value = value, .age = age, .depth = depth, .type = type }, stripe);
 			} else if (mainEntry.hash != hash) { // Otherwise, check if the auxiliary entry must be replaced
-				new(&entry->auxEntry) TableEntry { .hash = hash, .move = move, .value = value, .age = age, .depth = depth, .type = type };
+				writeEntry(entry->auxEntry, TableEntry { .hash = hash, .move = move, .value = value, .age = age, .depth = depth, .type = type }, stripe);
 			}
 		}
 	};

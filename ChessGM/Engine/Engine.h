@@ -49,6 +49,7 @@ namespace engine {
 	// Checks if there is any input available and handles it if necessary
 	// This works with very few commands - most are just pushed to the queue
 	void checkInput();
+	[[noreturn]] void quitFromSearch();
 
 	// Common engine functions (implemented in Engine.cpp)
 	// Return false on any error, the error would be in g_errorMessage.

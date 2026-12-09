@@ -17,6 +17,7 @@
 */
 
 #pragma once
+#include <algorithm>
 #include <vector>
 
 #include "Defs.h"
@@ -75,6 +76,7 @@ public:
 	///  CONSTRUCTORS  ///
 
 	Board() noexcept;
+	Board(const Board& other) = default;
 	Board(Board&& other) noexcept;
 
 	void operator=(Board&& other) noexcept;
@@ -213,6 +215,23 @@ public:
 				: m_states[m_states.size() - lastRep].lastRepetition != 0;
 		}
 
+		return false;
+	}
+
+	// Conservative tablebase guard. The first stored position may have a nominal en passant square.
+	CM_PURE bool hasRepetitionSinceZeroingMove() const noexcept {
+		const size_t last = m_states.size() - 1;
+		const size_t historyLength = std::min({ last, size_t(state().movesFromNull), size_t(state().fiftyRule) });
+		const size_t first = last - historyLength;
+		for (size_t i = first; i < last; ++i) {
+			const auto& earlier = m_states[i];
+			for (size_t j = i + 2; j <= last; j += 2) {
+				const auto& later = m_states[j];
+				if (earlier.hash == later.hash && earlier.castleRight == later.castleRight) {
+					return true;
+				}
+			}
+		}
 		return false;
 	}
 

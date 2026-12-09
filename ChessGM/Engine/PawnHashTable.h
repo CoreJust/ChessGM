@@ -46,7 +46,7 @@ namespace engine {
 		constexpr inline static uint32_t PAWN_HASH_TABLE_SIZE_LOG2 = 12; // Nodes number in the table = 2**PAWN_HASH_TABLE_SIZE_LOG2
 
 	private:
-		static PawnHashEntry s_table[1 << PAWN_HASH_TABLE_SIZE_LOG2];
+		static thread_local PawnHashEntry s_table[1 << PAWN_HASH_TABLE_SIZE_LOG2];
 
 	public:
 		static void init();

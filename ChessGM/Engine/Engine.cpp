@@ -24,6 +24,8 @@ namespace engine {
 	std::vector<Move> g_moveHistory; 
 	std::string g_errorMessage;
 
+	struct QuitCommand {};
+
 	void run(io::IOMode mode) {
 		bool (*handle)(std::string, const std::vector<std::string>&)
 			= mode == io::CONSOLE
@@ -43,9 +45,17 @@ namespace engine {
 		std::vector<std::string> args;
 		std::string cmd;
 
-		do {
-			cmd = io::getCommand(args);
-		} while (handle(std::move(cmd), args));
+		try {
+			do {
+				cmd = io::getCommand(args);
+			} while (handle(std::move(cmd), args));
+		} catch (const QuitCommand&) {
+			// Active search workers have joined before the engine shuts down.
+		}
+	}
+
+	void quitFromSearch() {
+		throw QuitCommand {};
 	}
 
 	void checkInput() {

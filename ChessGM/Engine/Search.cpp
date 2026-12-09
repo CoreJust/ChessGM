@@ -21,12 +21,17 @@
 #include <atomic>
 #include <algorithm>
 #include <array>
+#include <optional>
+#include <system_error>
+#include <thread>
+#include <vector>
 #include <math.h>
 
 #include "Utils/IO.h"
 #include "Eval.h"
 #include "Engine.h"
 #include "MovePicker.h"
+#include "Syzygy.h"
 #include "TranspositionTable.h"
 
 namespace engine {
@@ -55,6 +60,10 @@ namespace engine {
 	constexpr i32 QUIET_HISTORY_BONUS_SCALE = 64;
 	constexpr i32 MAX_QUIET_HISTORY_BONUS = 1024;
 	constexpr Hash FIFTY_RULE_HASH_FACTOR = 0x9e3779b97f4a7c15ull;
+	constexpr Hash TABLEBASE_SEARCH_HASH_KEY = 0xb69bc629a52626f5ull;
+	// Order proven outcomes above heuristic evaluations and below actual mates.
+	constexpr Value TABLEBASE_WIN = 27000;
+	static_assert(TABLEBASE_WIN > SURE_WIN && TABLEBASE_WIN < MATE - 2 * MAX_DEPTH);
 	static const auto s_lmrReductions = [] {
 		std::array<std::array<u8, 256>, MAX_DEPTH + 1> reductions {};
 		for (Depth depth = MIN_LMR_DEPTH; depth <= MAX_DEPTH; ++depth) {
@@ -71,19 +80,79 @@ namespace engine {
 	// Global variables
 	std::atomic_bool g_mustStop = false; // Must the search stop?
 
-	NodesCount g_nodesCount = 0; // Nodes during the current search
-	Depth g_rootDepth = 0;
-	SearchStack g_searchStacks[2 * MAX_DEPTH + 2];
-	MoveList g_moveLists[2 * MAX_DEPTH];
-	MoveList g_PVs[2 * MAX_DEPTH];
+	thread_local NodesCount g_nodesCount = 0;
+	thread_local Depth g_rootDepth = 0;
+	thread_local SearchStack g_searchStacks[2 * MAX_DEPTH + 2];
+	thread_local MoveList g_moveLists[2 * MAX_DEPTH];
+	thread_local MoveList g_PVs[2 * MAX_DEPTH];
+	static thread_local NodesCount s_publishedNodes = 0;
+	static thread_local const Limits* s_helperLimits = nullptr;
+	static thread_local syzygy::ProbeStats* s_tablebaseStats = nullptr;
 
 	Limits g_limits;
+	static bool s_parallelSearch = false;
+	static NodesCount s_nodeBudget = UINT64_MAX;
+	static std::atomic<NodesCount> s_parallelNodes { 0 };
+	static constexpr NodesCount NODE_REPORT_BATCH = 64;
+
+	static const Limits& searchLimits() {
+		return s_helperLimits ? *s_helperLimits : g_limits;
+	}
+
+	static NodesCount reportedNodes() {
+		return s_parallelSearch ? s_parallelNodes.load(std::memory_order_relaxed) : g_nodesCount;
+	}
+
+	static void publishTimedNodes() {
+		if (s_nodeBudget == UINT64_MAX) {
+			s_parallelNodes.fetch_add(g_nodesCount - s_publishedNodes, std::memory_order_relaxed);
+			s_publishedNodes = g_nodesCount;
+		}
+	}
+
+	// Count the same searched moves as the sequential search. For a finite SMP
+	// budget, reserve a node before making its move so workers cannot overshoot.
+	static bool countNode() {
+		if (s_parallelSearch && s_nodeBudget != UINT64_MAX) {
+			NodesCount used = s_parallelNodes.load(std::memory_order_relaxed);
+			do {
+				if (used >= s_nodeBudget) {
+					g_mustStop = true;
+					return false;
+				}
+			} while (!s_parallelNodes.compare_exchange_weak(used, used + 1, std::memory_order_relaxed));
+		}
+
+		++g_nodesCount;
+		if (s_parallelSearch && s_nodeBudget == UINT64_MAX && g_nodesCount - s_publishedNodes == NODE_REPORT_BATCH) {
+			publishTimedNodes();
+		}
+		return true;
+	}
+
+	static bool shouldStop() {
+		if (g_mustStop) {
+			return true;
+		}
+		if ((g_nodesCount & 0x1ff) == 0) {
+			if (searchLimits().isHardLimitBroken() || (!s_parallelSearch && g_limits.isNodesLimitBroken(g_nodesCount))) {
+				g_mustStop = true;
+				return true;
+			}
+			if (!s_helperLimits && (g_nodesCount & 0x1fff) == 0) {
+				checkInput();
+				return g_mustStop;
+			}
+		}
+		return false;
+	}
 
 
 	///  SEARCH FUNCTIONS  ///
 
 	CM_PURE static Hash transpositionHash(const Board& board) noexcept {
-		return board.computeHash() ^ (board.fiftyRule() * FIFTY_RULE_HASH_FACTOR);
+		return board.computeHash() ^ (board.fiftyRule() * FIFTY_RULE_HASH_FACTOR)
+			^ (s_tablebaseStats ? TABLEBASE_SEARCH_HASH_KEY : 0);
 	}
 
 	NodesCount perft(Board& board, const Depth depth) {
@@ -109,9 +178,84 @@ namespace engine {
 		return result;
 	}
 
-	SearchResult rootSearch(Board& board) {
-		//static MoveList moves;
+	static bool hasLegalMove(const Board& board) {
+		MoveList moves;
+		board.generateMoves(moves);
+		for (Move move : moves) {
+			if (board.isLegal(move)) {
+				return true;
+			}
+		}
+		return false;
+	}
 
+	static bool isSearchDraw(const Board& board, Depth ply) {
+		if (!board.isDraw(ply)) {
+			return false;
+		}
+		if (!s_tablebaseStats || board.fiftyRuleDraw() || board.repetitionDraw(ply)
+			|| board.movesFromNull() < unsigned(ply) || board.allPieces().popcnt() < 4) {
+			return true;
+		}
+
+		// A known root result still needs a move. A decisive result at clock zero
+		// disproves the material draw without establishing the actual-clock score.
+		const auto wdl = syzygy::probeWdlAtZeroClock(board, *s_tablebaseStats);
+		return wdl == syzygy::Wdl::UNKNOWN || (ply && wdl == syzygy::Wdl::DRAW);
+	}
+
+	static Value drawScore(const Board& board, Depth ply) {
+		// Checkmate takes priority if the last reversible move reached the draw clock.
+		return s_tablebaseStats && board.isInCheck() && !hasLegalMove(board) ? -MATE + ply : 0;
+	}
+
+	struct TablebaseBounds {
+		Value minimum = -INF;
+		Value maximum = INF;
+
+		bool contains(Value value) const noexcept {
+			return value >= minimum && value <= maximum;
+		}
+	};
+
+	static std::optional<Value> tablebaseCutoff(const Board& board, Depth ply, Value& alpha, Value beta,
+		TablebaseBounds& bounds) {
+		// A null move is not a legal predecessor, even if a later move resets the clock.
+		if (!s_tablebaseStats || !ply || board.movesFromNull() < unsigned(ply)) {
+			return std::nullopt;
+		}
+
+		switch (syzygy::probeWdl(board, *s_tablebaseStats)) {
+			case syzygy::Wdl::WIN:
+				if (TABLEBASE_WIN >= beta) {
+					return TABLEBASE_WIN;
+				}
+				bounds.minimum = TABLEBASE_WIN;
+				alpha = std::max(alpha, bounds.minimum);
+				break;
+			case syzygy::Wdl::LOSS:
+				if (board.isInCheck() && !hasLegalMove(board)) {
+					return -MATE + ply;
+				}
+				if (-TABLEBASE_WIN <= alpha) {
+					return -TABLEBASE_WIN;
+				}
+				bounds.maximum = -TABLEBASE_WIN;
+				break;
+			case syzygy::Wdl::DRAW:
+				return 0;
+			case syzygy::Wdl::UNKNOWN:
+				break;
+		}
+		return std::nullopt;
+	}
+
+	static void wakeHelpers(std::atomic_bool& ready) {
+		ready.store(true, std::memory_order_release);
+		ready.notify_all();
+	}
+
+	static SearchResult iterativeSearch(Board& board, Depth helperIndex, std::atomic_bool* helpersReady = nullptr) {
 		Move lastBest;
 		Value lastResult = 0;
 		Value alpha = -INF;
@@ -119,18 +263,20 @@ namespace engine {
 		Value result = 0;
 
 		// Initializing the search
-		g_mustStop = false;
 		g_nodesCount = 0;
-		g_rootDepth = 0;
+		s_publishedNodes = 0;
+		g_rootDepth = helperIndex;
 
 		MovePicker::resetHistoryTables();
-		TranspositionTable::setRootAge(board.moveCount());
 
 		memset(g_searchStacks, 0, sizeof(g_searchStacks));
 
 		// Looking for the best move
-		while (!g_limits.isDepthLimitBroken(++g_rootDepth)) {
-
+		while (!searchLimits().isDepthLimitBroken(++g_rootDepth)) {
+			// Periodic skips keep helpers from simply repeating the main depth sequence.
+			if (helperIndex && g_rootDepth % (helperIndex + 2) == 0) {
+				continue;
+			}
 
 			///  ASPIRATION WINDOW  ///
 
@@ -160,11 +306,14 @@ namespace engine {
 			}
 
 			// Printing the current search state
-			if (options::g_postMode) {
+			if (!s_helperLimits && options::g_postMode) {
+				if (s_parallelSearch) {
+					publishTimedNodes();
+				}
 				if (io::getMode() == io::IOMode::UCI) {
 					io::g_out
 						<< "info depth " << g_rootDepth
-						<< " nodes " << g_nodesCount
+						<< " nodes " << reportedNodes()
 						<< " time " << g_limits.elapsedMilliseconds();
 
 					if (isMateValue(result)) {
@@ -178,7 +327,7 @@ namespace engine {
 					io::g_out << g_rootDepth << ' '
 						<< result << ' '
 						<< g_limits.elapsedCentiseconds() << ' '
-						<< g_nodesCount << ' '
+						<< reportedNodes() << ' '
 						<< g_PVs[0].toString() << std::endl;
 				}
 			}
@@ -189,12 +338,104 @@ namespace engine {
 			}
 			lastBest = g_PVs[0][0];
 
-			if (g_limits.isSoftLimitBroken()) {
+			if (searchLimits().isSoftLimitBroken()) {
 				break;
+			}
+
+			// Reserve the first completed move for the main thread before sharing its budget.
+			if (helpersReady && !searchLimits().isDepthLimitBroken(g_rootDepth + 1)) {
+				wakeHelpers(*helpersReady);
+				helpersReady = nullptr;
 			}
 		}
 
 		return SearchResult { .best = lastBest, .value = lastResult };
+	}
+
+	SearchResult rootSearch(Board& board, syzygy::ProbeStats* tablebaseStats) {
+		const u32 threads = options::g_threads;
+		s_tablebaseStats = tablebaseStats;
+		g_mustStop = false;
+		TranspositionTable::setRootAge(board.moveCount());
+		if (threads == 1) {
+			const SearchResult result = iterativeSearch(board, 0);
+			s_tablebaseStats = nullptr;
+			return result;
+		}
+
+		struct Helpers {
+			std::atomic_bool ready { false };
+			std::vector<std::jthread> workers;
+
+			~Helpers() {
+				g_mustStop = true;
+				wakeHelpers(ready);
+				workers.clear();
+				g_mustStop = false;
+				TranspositionTable::setConcurrent(false);
+				s_parallelSearch = false;
+			}
+		};
+
+		SearchResult result;
+		const Limits helperLimits = g_limits;
+		std::array<syzygy::ProbeStats, options::MAX_THREADS - 1> helperStats {};
+		{
+			Helpers helpers;
+			s_nodeBudget = g_limits.nodesLimit();
+			s_parallelNodes.store(0, std::memory_order_relaxed);
+			s_parallelSearch = true;
+			TranspositionTable::setConcurrent(true);
+			helpers.workers.reserve(threads - 1);
+
+			for (u32 index = 1; index < threads; ++index) {
+				try {
+					helpers.workers.emplace_back([position = Board(board), index, &ready = helpers.ready, &helperLimits, &helperStats, tablebaseStats]() mutable {
+						ready.wait(false, std::memory_order_acquire);
+						if (g_mustStop) {
+							return;
+						}
+						s_helperLimits = &helperLimits;
+						s_tablebaseStats = tablebaseStats ? &helperStats[index - 1] : nullptr;
+						iterativeSearch(position, Depth(index));
+						publishTimedNodes();
+					});
+				} catch (const std::system_error&) {
+					if (io::getMode() == io::IOMode::UCI) {
+						io::g_out << "info string Search started with " << helpers.workers.size() + 1
+							<< " threads" << std::endl;
+					}
+					break;
+				}
+			}
+
+			result = iterativeSearch(board, 0, &helpers.ready);
+			publishTimedNodes();
+		}
+		s_tablebaseStats = nullptr;
+		if (tablebaseStats) {
+			for (const auto& stats : helperStats) {
+				tablebaseStats->searchProbes += stats.searchProbes;
+				tablebaseStats->searchHits += stats.searchHits;
+			}
+		}
+		const NodesCount nodes = s_parallelNodes.load(std::memory_order_relaxed);
+		// A small aggregate budget can expire before the first completed depth.
+		if (result.best.isNullMove() && nodes == s_nodeBudget && !board.isDraw()) {
+			MoveList moves;
+			board.generateMoves(moves);
+			for (Move move : moves) {
+				if (board.isLegal(move)) {
+					result.best = move;
+					break;
+				}
+			}
+		}
+		if (io::getMode() == io::IOMode::UCI) {
+			io::g_out << "info nodes " << nodes
+				<< " time " << g_limits.elapsedMilliseconds() << std::endl;
+		}
+		return result;
 	}
 
 	// The general search function
@@ -205,21 +446,8 @@ namespace engine {
 			return quiescence<NT>(board, alpha, beta, ply, 0);
 		}
 
-		if (g_mustStop) {
+		if (shouldStop()) {
 			return alpha;
-		}
-
-		// Checking limits and input
-		if ((g_nodesCount & 0x1ff) == 0) {
-			if (g_limits.isHardLimitBroken() || g_limits.isNodesLimitBroken(g_nodesCount)) {
-				g_mustStop = true;
-				return alpha;
-			}
-
-			// Cheching for possible input once in 8192 nodes
-			if ((g_nodesCount & 0x1fff) == 0) {
-				checkInput();
-			}
 		}
 
 		//if constexpr (NT == NodeType::PV) {
@@ -227,8 +455,8 @@ namespace engine {
 		//}
 
 		// Check if the game ended in a draw
-		if (board.isDraw(ply)) {
-			return 0;
+		if (isSearchDraw(board, ply)) {
+			return drawScore(board, ply);
 		}
 
 		// Check if we have reached the maximal possible ply
@@ -249,10 +477,17 @@ namespace engine {
 		}
 
 
+		TablebaseBounds bounds;
+		if (const auto tb = tablebaseCutoff(board, ply, alpha, beta, bounds)) {
+			return *tb;
+		}
+
+
 		///  TRANSPOSITION TABLE  ///
 
 		const Hash hash = transpositionHash(board);
-		TableEntry* entry = TranspositionTable::probe(hash);
+		TableEntry snapshot;
+		const TableEntry* entry = TranspositionTable::probe(hash, snapshot);
 		Move tableMove = Move::makeNullMove();
 		if (entry != nullptr) { // Current position was found
 			// Check if it is possible to just return the value from the table
@@ -266,17 +501,20 @@ namespace engine {
 					}
 				}
 
-				switch (entry->getBoundType()) {
-					case EntryType::EXACT: return value;
-					case EntryType::ALPHA: 
-						if (value <= alpha) {
-							return alpha;
-						} break;
-					case EntryType::BETA:
-						if (value >= beta) {
-							return beta;
-						} break;
-				default: break;
+				// A cached heuristic score can come from an earlier root search without WDL.
+				if (bounds.contains(value)) {
+					switch (entry->getBoundType()) {
+						case EntryType::EXACT: return value;
+						case EntryType::ALPHA:
+							if (value <= alpha) {
+								return alpha;
+							} break;
+						case EntryType::BETA:
+							if (value >= beta) {
+								return beta;
+							} break;
+						default: break;
+					}
 				}
 			}
 
@@ -377,7 +615,9 @@ namespace engine {
 
 					++tried;
 					g_searchStacks[ply + 1].previousTo = m.getTo();
-					++g_nodesCount;
+					if (!countNode()) {
+						return alpha;
+					}
 					board.makeMove(m);
 					Value value = -quiescence<NodeType::NON_PV>(board, -probBeta, -probBeta + 1, ply + 1, 0);
 					if (!g_mustStop && value >= probBeta && !isMateValue(value)) {
@@ -464,7 +704,9 @@ namespace engine {
 
 			// Making the move
 			ss[1].previousTo = m.getTo();
-			++g_nodesCount;
+			if (!countNode()) {
+				return alpha;
+			}
 			board.makeMove(m);
 
 
@@ -519,6 +761,7 @@ namespace engine {
 
 			///  ALPHA-BETA PRUNING  ///
 
+			tmp = std::min(tmp, bounds.maximum);
 			if (tmp > alpha) {
 				alpha = tmp;
 				entryType = EntryType::EXACT;
@@ -582,21 +825,8 @@ namespace engine {
 
 	template<NodeType NT>
 	Value quiescence(Board& board, Value alpha, Value beta, Depth ply, Depth qply) {
-		if (g_mustStop) {
+		if (shouldStop()) {
 			return alpha;
-		}
-
-		// Checking limits and input
-		if ((g_nodesCount & 0x1ff) == 0) {
-			if (g_limits.isHardLimitBroken() || g_limits.isNodesLimitBroken(g_nodesCount)) {
-				g_mustStop = true;
-				return alpha;
-			}
-
-			// Cheching for possible input once in 8192 nodes
-			if ((g_nodesCount & 0x1fff) == 0) {
-				checkInput();
-			}
 		}
 
 		if constexpr (NT == NodeType::PV) {
@@ -604,8 +834,8 @@ namespace engine {
 		}
 
 		// Check if the game ended in a draw
-		if (board.isDraw(ply)) {
-			return 0;
+		if (isSearchDraw(board, ply)) {
+			return drawScore(board, ply);
 		}
 
 		// Check if we have reached the maximal possible ply
@@ -613,30 +843,39 @@ namespace engine {
 			return alpha;
 		}
 
+		TablebaseBounds bounds;
+		if (const auto tb = tablebaseCutoff(board, ply, alpha, beta, bounds)) {
+			return *tb;
+		}
+
+
 		if constexpr (NT != NodeType::PV) {
-			const TableEntry* entry = TranspositionTable::probeMain(transpositionHash(board));
+			TableEntry snapshot;
+			const TableEntry* entry = TranspositionTable::probe<true>(transpositionHash(board), snapshot);
 			if (entry != nullptr && entry->depth > 0) {
 				Value value = entry->value;
 				if (isMateValue(value)) {
 					value += value > 0 ? -ply : ply;
 				}
 
-				const EntryType bound = entry->getBoundType();
-				if (bound == EntryType::EXACT) {
-					return value;
-				}
-				if (bound == EntryType::ALPHA && value <= alpha) {
-					return alpha;
-				}
-				if (bound == EntryType::BETA && value >= beta) {
-					return beta;
+				if (bounds.contains(value)) {
+					const EntryType bound = entry->getBoundType();
+					if (bound == EntryType::EXACT) {
+						return value;
+					}
+					if (bound == EntryType::ALPHA && value <= alpha) {
+						return alpha;
+					}
+					if (bound == EntryType::BETA && value >= beta) {
+						return beta;
+					}
 				}
 			}
 		}
 
 
 		const bool isInCheck = board.isInCheck();
-		const Value staticEval = isInCheck ? 0 : eval(board);
+		const Value staticEval = isInCheck ? 0 : std::min(eval(board), bounds.maximum);
 		if (!isInCheck) {
 
 
@@ -699,7 +938,9 @@ namespace engine {
 				}
 			}
 
-			++g_nodesCount;
+			if (!countNode()) {
+				return alpha;
+			}
 			board.makeMove(m);
 			Value tmp = -quiescence<NT>(board, -beta, -alpha, ply + 1, qply + 1);
 			board.unmakeMove(m);
@@ -709,6 +950,7 @@ namespace engine {
 			}
 
 			// Alpha-Beta Pruning
+			tmp = std::min(tmp, bounds.maximum);
 			if (tmp > alpha) {
 				alpha = tmp;
 

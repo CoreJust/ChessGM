@@ -241,7 +241,7 @@ namespace engine {
 		}
 
 		if (cmd == "q" || cmd == "quit") {
-			exit(0);
+			quitFromSearch();
 		} else { // do, undo, ?
 			engine::stopSearching();
 			if (cmd != "?") {

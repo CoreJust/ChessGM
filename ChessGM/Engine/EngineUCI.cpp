@@ -23,13 +23,38 @@
 
 #include "Utils/CommandHandlingUtils.h"
 #include "Utils/StringUtils.h"
+#include "OpeningBook.h"
 #include "PawnHashTable.h"
 #include "Search.h"
+#include "Syzygy.h"
 #include "TranspositionTable.h"
 
 namespace engine {
-	void uciGo() {
-		Move best = rootSearch(g_board).best;
+	static void uciGo(bool useTablebase, bool useBook) {
+		syzygy::ProbeStats tablebaseStats;
+		Move best = useTablebase && !g_limits.isHardLimitBroken()
+			? syzygy::probeRoot(g_board, tablebaseStats)
+			: Move::makeNullMove();
+		if (!best.isNullMove()) {
+			io::g_out << "info string Syzygy root hit" << std::endl;
+		} else if (useBook && options::g_ownBook && !options::g_bookFile.empty()
+			&& !g_limits.isHardLimitBroken() && !g_board.isDraw()) {
+			best = probeOpeningBook(g_board, options::g_bookFile, g_limits);
+			if (g_limits.isHardLimitBroken()) {
+				best = Move::makeNullMove();
+			} else if (!best.isNullMove()) {
+				io::g_out << "info string Opening book hit" << std::endl;
+			}
+		}
+		if (best.isNullMove()) {
+			best = rootSearch(g_board, useTablebase ? &tablebaseStats : nullptr).best;
+		}
+		if (useTablebase) {
+			io::g_out << "info string Syzygy root probes " << tablebaseStats.rootProbes
+				<< " root hits " << tablebaseStats.rootHits
+				<< " search probes " << tablebaseStats.searchProbes
+				<< " search hits " << tablebaseStats.searchHits << std::endl;
+		}
 		if (best.isNullMove()) {
 			MoveList moves;
 			g_board.generateMoves(moves);
@@ -79,6 +104,24 @@ namespace engine {
 				} else if (args.size() == 5 && isOptionName(args[1], "Move") && isOptionName(args[2], "Overhead")) {
 					if (!options::setMoveOverhead(args.back())) {
 						io::g_out << "info string Cannot set Move Overhead to " << args.back() << std::endl;
+					}
+				} else if (args.size() == 4 && isOptionName(args[1], "Threads")) {
+					if (!options::setThreads(args.back())) {
+						io::g_out << "info string Cannot set Threads to " << args.back() << std::endl;
+					}
+				} else if (args.size() == 4 && isOptionName(args[1], "SyzygyPath")) {
+					if (options::setSyzygyPath(args.back())) {
+						TranspositionTable::clear();
+					} else {
+						io::g_out << "info string Cannot set SyzygyPath" << std::endl;
+					}
+				} else if (args.size() == 4 && isOptionName(args[1], "OwnBook")) {
+					if (!options::setOwnBook(args.back())) {
+						io::g_out << "info string Cannot set OwnBook to " << args.back() << std::endl;
+					}
+				} else if (args.size() == 4 && isOptionName(args[1], "BookFile")) {
+					if (!options::setBookFile(args.back())) {
+						io::g_out << "info string Cannot set BookFile" << std::endl;
 					}
 				}
 			} break;
@@ -157,7 +200,14 @@ namespace engine {
 					}
 				}
 
-				uciGo();
+				const auto hasArgument = [&](std::string_view argument) {
+					return std::find(args.begin(), args.end(), argument) != args.end();
+				};
+				const bool playing = !infinite && !hasArgument("ponder")
+					&& !hasArgument("mate") && !hasArgument("searchmoves");
+				const bool useBook = playing && searchTime.has_value()
+					&& !hasArgument("depth") && !hasArgument("nodes");
+				uciGo(playing && syzygy::isEnabled(), useBook);
 			} break;
 			IGNORE_CMD("stop")
 			IGNORE_CMD("ponderhit")
@@ -178,8 +228,9 @@ namespace engine {
 		}
 
 		if (cmd == "quit") {
-			exit(0);
+			quitFromSearch();
 		} else { // stop
+			g_limits.expireNow();
 			engine::stopSearching();
 		}
 	}

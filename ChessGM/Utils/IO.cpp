@@ -87,7 +87,7 @@ void initForXboard() {
 		<< " 1 " << engine::TranspositionTable::MAX_SIZE_MB << "\"" << std::endl
 		<< "feature option=\"MoveOverhead -spin " << options::g_moveOverhead
 		<< " 0 " << options::MAX_MOVE_OVERHEAD << "\"" << std::endl
-		<< "feature ics=1 name=1 pause=1 colors=0 nps=1 done=1" << std::endl;
+		<< "feature ics=1 name=1 pause=1 colors=0 nps=1 smp=1 done=1" << std::endl;
 }
 
 void initForUCI() {
@@ -96,7 +96,14 @@ void initForUCI() {
 		<< "option name Hash type spin default " << engine::TranspositionTable::sizeMB()
 		<< " min 1 max " << engine::TranspositionTable::MAX_SIZE_MB << std::endl
 		<< "option name Move Overhead type spin default " << options::g_moveOverhead
-		<< " min 0 max " << options::MAX_MOVE_OVERHEAD << std::endl;
+		<< " min 0 max " << options::MAX_MOVE_OVERHEAD << std::endl
+		<< "option name Threads type spin default " << options::g_threads
+		<< " min 1 max " << options::MAX_THREADS << std::endl
+		<< "option name SyzygyPath type string default "
+		<< (options::g_syzygyPath.empty() ? "<empty>" : options::g_syzygyPath) << std::endl
+		<< "option name OwnBook type check default " << (options::g_ownBook ? "true" : "false") << std::endl
+		<< "option name BookFile type string default "
+		<< (options::g_bookFile.empty() ? "<empty>" : options::g_bookFile) << std::endl;
 	io::g_out << "uciok" << std::endl;
 }
 
@@ -220,6 +227,14 @@ std::string io::getCommand(std::vector<std::string>& args, const bool lookInQueu
 
 		if (i != from) {
 			args.emplace_back(g_cmd.substr(from, i - from));
+			if (g_mode == IOMode::UCI && cmd == "setoption" && args.size() >= 3
+				&& args.front() == "name" && args.back() == "value") {
+				// Preserve whitespace inside string option values, including queued commands.
+				const size_t first = g_cmd.find_first_not_of(" \t\r\n\v\f", i);
+				const size_t last = g_cmd.find_last_not_of(" \t\r\n\v\f");
+				args.emplace_back(first == std::string::npos ? std::string() : g_cmd.substr(first, last - first + 1));
+				break;
+			}
 		}
 	}
 
