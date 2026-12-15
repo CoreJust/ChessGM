@@ -99,10 +99,6 @@ public:
 		return m_value;
 	}
 
-	CM_PURE constexpr u32 asU32() const noexcept {
-		return m_asU32;
-	}
-	
 	CM_PURE constexpr Square getFrom() const noexcept {
 		return Square::Value(m_data & 0x3f);
 	}

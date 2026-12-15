@@ -23,5 +23,5 @@
 */
 
 constexpr char ENGINE_NAME[] = "ChessGM";
-constexpr char ENGINE_VERSION[] = "0.8.0";
+constexpr char ENGINE_VERSION[] = "0.9.0";
 constexpr char AUTHOR_NAME[] = "Ilyin Yegor";

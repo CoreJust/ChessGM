@@ -23,19 +23,19 @@
 /*
 *	Search(.h/.cpp) contains the functions responsible for the most important part
 *	of the engine - the best move searching algorithm.
-* 
+*
 *	Currently implemented methods:
 *		1) NegaMax - the basic search algorithm
 *		2) AlphaBeta Pruning - the basic, failproof pruning algorithm
 *		3) Quiescence search for captures/promotions/check evasions/some checks
-*		4) SEE pruning in qiescence
+*		4) SEE pruning in quiescence
 *		5) Delta pruning in quiescence
 *		6) 2-tier transposition table
 *		7) MVV/LVA non-quiets sort
 *		8) History heuristic
 *		9) Killer moves
 *		10) Principal Variation Search
-*		11) Futility Pruning
+*		11) Reverse Futility Pruning
 *		12) Razoring
 *		13) Null Move Pruning
 *		14) Mate Distance Pruning
@@ -44,6 +44,13 @@
 *		17) History Leaf Pruning
 *		18) Aspiration Window
 *		19) Internal Iterative Deepening
+*		20) Capture ProbCut
+*		21) Lazy SMP
+*		22) Iterative Deepening
+*		23) TT Move Ordering
+*		24) SEE Move Ordering
+*		25) Stand pat in quiescence
+*		26) TT cutoffs in quiescence
 */
 
 namespace syzygy { struct ProbeStats; }

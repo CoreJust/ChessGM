@@ -41,14 +41,11 @@ namespace options {
 	bool setSyzygyPath(std::string_view value);
 
 	bool setHashSize(std::string_view value);
+	bool setMemoryLimit(std::string_view value);
 	bool setMoveOverhead(std::string_view value);
 	bool setThreads(std::string_view value);
 	bool setThreadLimit(std::string_view value);
 	bool loadConfig(const char* filename);
-
-	// Random mode adds a small value to the moves evaluation, thus increasing the
-	// move choice spreading.
-	extern bool g_randomMode;
 
 	// Force mode prevents the engine from doing moves of its own.
 	// In this mode, the engine just accepts the commands/makes the moves passed to it.

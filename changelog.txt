@@ -1,21 +1,46 @@
 ###  ChessMaster2023 by Ilyin Yegor changelog  ###
 
+###  Version 0.9.0  ###
+	* Neural evaluation | + ~351 elo
+	* Incremental evaluation | + ~13 elo
+	* Search pruning and late move reduction tuning | + ~20 elo
+	* Staged move generation | + ~14 elo
+	* MSVC Release inlining | + ~3 elo
+	* AVX2 neural dot-product scheduling | + ~3 elo
+	* Shared attacker lookups | + ~1 elo
+	* AVX2 move selection | + ~1 elo
+
+	* Perft throughput: 192.11 -> 267.30 MNodes/s (+39.1%)
+	* Inlined ordinary-move legality checks
+	* Inlined ordinary-move undo
+	* Direct double-pawn-push detection
+
+    * Fixed false draws in low-material positions
+    * Fixed incorrect mate distances retrieved from the transposition table
+    * Fixed invalid FEN input handling
+    * Added UCI support for Clear Hash, NPS report, and isready during search
+    * Fixed XBoard memory limits and suppressed search output after nopost
+
+	* Power: ~3320 elo
+
 ###  Version 0.8.0  ###
-	* Fixed forward pawn masks used by passed and backward pawn evaluation | + ~7 elo
-	* Syzygy endgame tablebases with Fathom | + 18 elo
-	* Lazy SMP with 4 threads by default | + 77 elo
-	* Avoid locking on shared transposition table probes | + 13 elo
+	* 11.12.2026
+
+	* Lazy SMP with 4 threads by default | + ~70 elo
+	* Syzygy endgame tablebases with Fathom | + ~16 elo
+	* Avoid locking on shared transposition table probes | + ~12 elo
+	* Fixed forward pawn masks used by passed and backward pawn evaluation | + ~6 elo
 
 	* Improved pawn cache indexing
 	* Opt-in Polyglot opening books and Syzygy config support (disabled by default)
 
-	* Power: ~2927 elo
+	* Power: ~2914 elo
 
 ###  Version 0.7.1  ###
 	* 09.12.2026
 
-	* Tuned search constants | + ~41 elo
 	* Tuned evaluation constants | + ~71 elo
+	* Tuned search constants | + ~41 elo
 
 	* Power: 2810 elo
 
@@ -23,19 +48,19 @@
 	* 07.12.2026
 
 	* Mobility + Knight and bishop outposts + Rook file bonuses + Pawn endgames + Quiet-move counting | + ~109 elo
-	* King pawn shelter | + ~5 elo
-	* Quiet-move history + Fifty-move rule in transposition table keys | + ~7 elo
+	* Piece-Square Table tuning (two passes) | + ~37 elo
 	* Fixed transposition table bounds | + ~20 elo
 	* Main transposition table in quiescence search | + ~17 elo
-	* Gravity history for quiet moves | + ~8 elo
-	* LMR by depth and move count | + ~3 elo
-	* Capture ProbCut | + ~8 elo
-	* Selective null-move verification | + ~8 elo
-	* Piece-Square Table tuning (two passes) | + ~37 elo
+	* Continuation history + Scaled quiet-move history updates | + ~11 elo
 	* Combined slider attacker lookups | + ~9 elo
 	* Safe, reachable pawn-supported knight outposts | + ~9 elo
 	* Shallow null-move guard with one minor and no major pieces | + ~9 elo
-	* Continuation history + Scaled quiet-move history updates | + ~11 elo
+	* Capture ProbCut | + ~8 elo
+	* Selective null-move verification | + ~8 elo
+	* Gravity history for quiet moves | + ~8 elo
+	* Quiet-move history + Fifty-move rule in transposition table keys | + ~7 elo
+	* King pawn shelter | + ~5 elo
+	* LMR by depth and move count | + ~3 elo
 	* SEE early exits + Skipped static evaluation in quiescence while in check | + ~3 elo
 	* Reused pin and check-blocker data after null moves | + ~1 elo
 
@@ -50,13 +75,12 @@
 ###  Version 0.6.1  ###
 	* Several minor improvements / 29.12.2023
 
-	* Bishop pair | + ~3 elo
 	* Internal Iterative Deepening | + ~6 elo
+	* Bishop pair | + ~3 elo
 
 	* Implemented position extracting and coordinate descent for future auto-tuning
 
-	* Fixed operations with score pairs | - ~4 elo (most likely because it slightly affected evaluation,
-	  must be okey once the scores are rebalanced)
+	* Fixed operations with score pairs
 
 	* Power: 2434 elo
 
@@ -65,8 +89,9 @@
 
 	* Aspiration Window + separate lone king evaluation | + ~38 elo
 	* Some endgames evaluation as a draw + KNBK | + ~14 elo
-	* KPsKPs endgame (no visible power boost, but plays those endgames better)
 	* Aspiration Window additional widening iteration | + ~10 elo
+
+	* KPsKPs endgame (no visible power boost, but plays those endgames better)
 
 	* Power: 2429 elo
 
@@ -91,14 +116,14 @@
 	* Pawns update / 21.12.2023
 
 	* Defended pawns | + ~30 elo
-	* Defended pawns based on advancement | + ~10 elo
-	* Passed pawns | + ~15 elo
-	* Backward pawns | + ~5 elo
-	* Double pawns | + ~20 elo
-	* Pawn islands | + ~10 elo
-	* Isolated pawns | + ~3 elo (after 1000 games)
-	* Pawn distortion | + ~2 elo (after 1200 games)
 	* Pawn hash tables | + ~25 elo
+	* Double pawns | + ~20 elo
+	* Passed pawns | + ~15 elo
+	* Defended pawns based on advancement | + ~10 elo
+	* Pawn islands | + ~10 elo
+	* Backward pawns | + ~5 elo
+	* Isolated pawns | + ~3 elo
+	* Pawn distortion | + ~2 elo
 
 	* Added simple tuning method: the engine can read a set of positions and compute the mean evaluation error.
 
@@ -114,8 +139,8 @@
 
 	* Captures ordering with MVV/LVA | + ~170 elo
 	* History heuristic | + ~90 elo
-	* Modified success rate formula: (successes + 1) / (tries + 2) | + ~30 elo
 	* History values division by 8 instead of clearing before another root search | + ~35 elo
+	* Modified success rate formula: (successes + 1) / (tries + 2) | + ~30 elo
 
 	* The latter is mostly applicable to short time controls
 
@@ -136,7 +161,7 @@
 		3. It is at a disadvantage of 9 pawns in comparison to the initial position
 
 	* Root search for only depth 1 when there is a single legal move | + ~5 elo
-	* Tempo score for search stabilization | +- ~5 elo
+	* Tempo score for search stabilization
 
 	* Fixed a bug in the root move ordering: it was not correctly ordered due to
 	  not saving the iteration's search results into the moves' scores | + ~30 elo

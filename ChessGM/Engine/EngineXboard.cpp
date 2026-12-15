@@ -21,6 +21,7 @@
 #include "Utils/StringUtils.h"
 #include "ChessGMInfo.h"
 #include "Search.h"
+#include "Scores.h"
 #include "Eval.h"
 
 namespace engine {
@@ -31,17 +32,6 @@ namespace engine {
 
 	// If the game has ended, print the corresponding message to the GUI and returns true
 	bool xboardCheckForGameOver() {
-		if (g_board.lowMaterialDraw()) {
-			io::g_out << "1/2-1/2 {Insufficient material}" << std::endl;
-			return true;
-		} else if (g_board.fiftyRuleDraw()) {
-			io::g_out << "1/2-1/2 {50 move rule}" << std::endl;
-			return true;
-		} else if (g_board.repetitionDraw()) {
-			io::g_out << "1/2-1/2 {Draw by repetition}" << std::endl;
-			return true;
-		}
-
 		GameResult gr = g_board.computeGameResult();
 		if (gr == GameResult::NONE) {
 			return false;
@@ -51,6 +41,12 @@ namespace engine {
 			io::g_out << "1-0 {White mates}" << std::endl;
 		} else if (gr == GameResult::BLACK_WON) {
 			io::g_out << "0-1 {Black mates}" << std::endl;
+		} else if (g_board.lowMaterialDraw()) {
+			io::g_out << "1/2-1/2 {Insufficient material}" << std::endl;
+		} else if (g_board.fiftyRuleDraw()) {
+			io::g_out << "1/2-1/2 {50 move rule}" << std::endl;
+		} else if (g_board.repetitionDraw()) {
+			io::g_out << "1/2-1/2 {Draw by repetition}" << std::endl;
 		} else {
 			io::g_out << "1/2-1/2 {Stalemate}" << std::endl;
 		}
@@ -60,6 +56,9 @@ namespace engine {
 
 	// Makes engine's move in xboard mode
 	void xboardGo() {
+		if (options::g_isIllegalPosition) {
+			return;
+		}
 		g_limits.reset(g_timeLeft);
 
 		SearchResult result = rootSearch(g_board);
@@ -87,15 +86,20 @@ namespace engine {
 
 	void xboardAnalyze() {
 		g_limits = Limits();
-		options::g_postMode = true;
 
 		while (options::g_analyzeMode) {
-			rootSearch(g_board);
+			if (!options::g_isIllegalPosition) {
+				rootSearch(g_board);
+			}
 
-			while (options::g_analyzeMode && io::hasCommandsInQueue()) {
+			while (options::g_analyzeMode && (io::hasCommandsInQueue() || options::g_isIllegalPosition)) {
 				std::vector<std::string> args;
 				std::string cmd = io::getCommand(args, true);
-				handleXboard(std::move(cmd), args);
+				if (cmd == "exit" && args.empty()) {
+					options::g_analyzeMode = false;
+				} else if (!handleXboard(std::move(cmd), args)) {
+					quitFromSearch();
+				}
 			}
 		}
 	}
@@ -128,7 +132,8 @@ namespace engine {
 		SWITCH_CMD {
 			CASE_CMD_WITH_VARIANT("quit", "q", 0, 0) return false;
 			CASE_CMD("rejected", 0, 9999)
-				if (!args.empty() && (args[0] == "option" || args[0] == "smp")) {
+				if (!args.empty() && (args[0] == "option" || args[0] == "smp"
+					|| args[0] == "memory" || args[0] == "nps" || args[0] == "pause")) {
 					break;
 				}
 				return false;
@@ -151,16 +156,20 @@ namespace engine {
 					io::g_out << "Error (invalid cores): " << args[0] << std::endl;
 				}
 			} break;
+			CASE_CMD("memory", 1, 1) {
+				if (!options::setMemoryLimit(args[0])) {
+					io::g_out << "Error (invalid memory): " << args[0] << std::endl;
+				}
+			} break;
 			CASE_CMD("new", 0, 0)
 				options::g_isIllegalPosition = false;
-				options::g_randomMode = false;
 				options::g_forceMode = false;
 
 				g_limits.makeInfinite(); // Reseting all the limits
 				g_initialPositionValue = 0;
 				newGame();
 				break;
-			CASE_CMD("random", 0, 0) options::g_randomMode = !options::g_randomMode; break;
+			IGNORE_CMD("random")
 			CASE_CMD("force", 0, 0) options::g_forceMode = true; break;
 			CASE_CMD("go", 0, 0) options::g_forceMode = false; xboardGo(); break;
 			CASE_CMD("level", 3, 3) {
@@ -177,29 +186,27 @@ namespace engine {
 			} break;
 			CASE_CMD("st", 1, 1) g_limits.setTimeLimits(0, 0, str_utils::fromString<u32>(args[0])); break;
 			CASE_CMD("sd", 1, 1) g_limits.setDepthLimit(str_utils::fromString<u8>(args[0])); break;
-			CASE_CMD("nps", 1, 1) break; // TODO: implement
 			CASE_CMD("time", 1, 1) g_timeLeft = str_utils::fromString<u32>(args[0]) * 10; break;
 			IGNORE_CMD("otim")
-			CASE_CMD("usermove", 1, 1) 
+			CASE_CMD("usermove", 1, 1)
 				if (options::g_isIllegalPosition || !makeMove(args[0])) {
-					handleIllegalMove(args[0]); 
+					handleIllegalMove(args[0]);
 				} else if (!xboardCheckForGameOver() && !options::g_forceMode && !options::g_analyzeMode) {
 					xboardGo();
 				} break;
 			CASE_CMD("?", 0, 0) break; // Ignored if got not during searching
-			CASE_CMD("ping", 1, 1) 
+			CASE_CMD("ping", 1, 1)
 				if (!options::g_isThinking) {
 					io::g_out << "pong " << args[0] << std::endl;
 				} break;
 			CASE_CMD("draw", 0, 0) io::g_out << "offer draw" << std::endl; break;
 			IGNORE_CMD("result") // Should declare the result of the game
-			CASE_CMD("setboard", 1, 99) 
+			CASE_CMD("setboard", 1, 99)
 				if (!newGame(io::getAllArguments())) {
 					io::g_out << "tellusererror Illegal position" << std::endl;
 					options::g_isIllegalPosition = true;
 				} else {
 					options::g_isIllegalPosition = false;
-					options::g_randomMode = false;
 
 					g_initialPositionValue = eval(g_board);
 				} break;
@@ -216,7 +223,7 @@ namespace engine {
 			IGNORE_CMD("hard") // Should turn pondering on
 			IGNORE_CMD("easy") // Should turn pondering off
 			CASE_CMD("post", 0, 0) options::g_postMode = true; break;
-			CASE_CMD("nopost", 0, 0) options::g_postMode = true; break;
+			CASE_CMD("nopost", 0, 0) options::g_postMode = false; break;
 			CASE_CMD("analyze", 0, 0)
 				if (!options::g_analyzeMode) {
 					options::g_analyzeMode = true;
@@ -236,13 +243,18 @@ namespace engine {
 	}
 
 	void checkXboard(std::string cmd, const std::vector<std::string>& args) {
+		if (args.empty() && (cmd == "post" || cmd == "nopost")) {
+			options::g_postMode = cmd == "post";
+			return;
+		}
+
 		const static Hash s_acceptedCommands[] = { // Commands that are handled right away
-			HASH_OF("usermove"), HASH_OF("undo"), HASH_OF("new"), HASH_OF("setboard"), HASH_OF("exit"), 
+			HASH_OF("usermove"), HASH_OF("undo"), HASH_OF("new"), HASH_OF("setboard"), HASH_OF("exit"),
 			HASH_OF("."), HASH_OF("?"), HASH_OF("q"), HASH_OF("quit")
 		};
 
 		if (!isOneOf(cmd, s_acceptedCommands)) {
-			if (cmd == "cores" && options::g_analyzeMode) {
+			if ((cmd == "cores" || cmd == "memory") && options::g_analyzeMode) {
 				engine::stopSearching();
 			}
 			io::pushCommand(std::move(cmd), args);

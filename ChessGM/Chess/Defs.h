@@ -22,7 +22,7 @@
 
 /*
 *	Defs.h contains some definitions and chess-related types.
-*	
+*
 *	Types defined here:
 *		1) Color - the color of a piece/the side of a player
 *		2) PieceType - enumeration of pieces independently from their color
@@ -32,7 +32,7 @@
 *		6) Direction - sefl-obvious, one of the 8 directions
 *		7) Castle - the castling side
 *		8) GameResult - the outcome of the game
-* 
+*
 *	Note:
 *		makeRelativeXXX(Color, XXX) static methods return the unchanged
 *		value for white and the opposite for black.
@@ -54,7 +54,7 @@ WRAPPED_ENUM_IMPL
 	CM_PURE constexpr Color getOpposite() const noexcept {
 		return Color(m_value ^ 1);
 	}
-	
+
 	constexpr std::string_view toString() const noexcept {
 		const char* names[Value::VALUES_COUNT] = {
 			"black",
@@ -99,6 +99,11 @@ WRAPPED_ENUM_IMPL
 
 		return "upnbrqk"[m_value];
 	}
+
+	CM_PURE constexpr i32 material() const noexcept {
+		constexpr i32 values[VALUES_COUNT] = { 0, 1, 3, 3, 5, 10, 0 };
+		return values[m_value];
+	}
 WRAPPED_ENUM_END(PieceType, u8)
 
 
@@ -134,9 +139,7 @@ WRAPPED_ENUM_IMPL
 			case 'r': return ROOK_BLACK;
 			case 'q': return QUEEN_BLACK;
 			case 'k': return KING_BLACK;
-		default: 
-			assert(false && "unreachable"); 
-			return NONE;
+		default: return NONE;
 		}
 	}
 
@@ -169,14 +172,6 @@ WRAPPED_ENUM_IMPL
 		assert(ch >= 'a' && ch <= 'h');
 
 		return File(ch - 'a');
-	}
-
-	CM_PURE constexpr static u8 distance(const File a, const File b) noexcept {
-		if (std::is_constant_evaluated()) {
-			return a < b ? (b - a) : (a - b);
-		} else {
-			return std::abs(a - b);
-		}
 	}
 
 	constexpr std::string_view toString() const noexcept {
@@ -215,20 +210,8 @@ WRAPPED_ENUM_IMPL
 		return Rank(ch - '1');
 	}
 
-	CM_PURE constexpr static u8 distance(const Rank a, const Rank b) noexcept {
-		if (std::is_constant_evaluated()) {
-			return a < b ? (b - a) : (a - b);
-		} else {
-			return std::abs(a - b);
-		}
-	}
-
 	CM_PURE constexpr static Rank makeRelativeRank(const Color color, const Rank rank) noexcept {
 		return Rank(rank ^ (0x7 * color.getOpposite()));
-	}
-
-	CM_PURE constexpr Rank getOpposite() const noexcept {
-		return Rank(m_value ^ 0x7);
 	}
 
 	constexpr std::string_view toString() const noexcept {
@@ -282,36 +265,7 @@ WRAPPED_ENUM_BEGIN(Square, u8)
 	A7, B7, C7, D7, E7, F7, G7, H7,
 	A8, B8, C8, D8, E8, F8, G8, H8,
 WRAPPED_ENUM_IMPL_WITH(NO_POS)
-private:
-	inline static u8 s_distance[VALUES_COUNT][VALUES_COUNT];
-	inline static u8 s_manhattanDistance[VALUES_COUNT][VALUES_COUNT];
-
-public:
 	INLINE constexpr Square(const File file, const Rank rank) noexcept : EnumWrap<u8>(file | u8(rank << 3)) { }
-
-	INLINE static void init() noexcept {
-		for (u8 a = 0; a < 64; a++) {
-			const Square sqa(a);
-			for (u8 b = 0; b < 64; b++) {
-				const Square sqb(b);
-				s_distance[a][b] = std::max(Rank::distance(sqa.getRank(), sqb.getRank()), File::distance(sqa.getFile(), sqb.getFile()));
-				s_manhattanDistance[a][b] = Rank::distance(sqa.getRank(), sqb.getRank()) + File::distance(sqa.getFile(), sqb.getFile());
-			}
-		}
-	}
-
-	CM_PURE static u8 distance(const Square a, const Square b) noexcept {
-		return s_distance[a][b];
-	}
-
-	CM_PURE static u8 manhattanDistance(const Square a, const Square b) noexcept {
-		return s_manhattanDistance[a][b];
-	}
-
-	// Inversed distance - measure of how close squares are
-	CM_PURE static u8 manhattanClosedness(const Square a, const Square b) noexcept {
-		return u8(14) - s_manhattanDistance[a][b];
-	}
 
 	// For example: 'e', '8'
 	CM_PURE constexpr static Square fromChars(const char f, const char r) noexcept {
@@ -323,15 +277,6 @@ public:
 		return Square(sq ^ (0x38 * color.getOpposite()));
 	}
 
-	// Inverses the rank
-	CM_PURE constexpr Square getOpposite() const noexcept {
-		return Square(m_value ^ 0x38);
-	}
-
-	CM_PURE constexpr Square mirrorByFile() const noexcept {
-		return Square(m_value ^ 0x7);
-	}
-	
 	// Advances the square for <value> positions forward
 	CM_PURE constexpr Square forward(const u8 value = 1) const noexcept {
 		return Square(m_value + value);
@@ -362,14 +307,6 @@ public:
 
 	CM_PURE constexpr File getFile() const noexcept {
 		return File::Value(m_value & 7);
-	}
-
-	CM_PURE constexpr Square inverseRank() const noexcept {
-		return Value(m_value ^ 0x38);
-	}
-
-	CM_PURE constexpr Square inverseFile() const noexcept {
-		return Value(m_value ^ 0x7);
 	}
 
 	inline std::string toString() const noexcept {
@@ -452,7 +389,7 @@ public:
 			case 'Q': return getBitMaskFor(Castle::QUEEN_CASTLE, Color::WHITE);
 			case 'k': return getBitMaskFor(Castle::KING_CASTLE,  Color::BLACK);
 			case 'q': return getBitMaskFor(Castle::QUEEN_CASTLE, Color::BLACK);
-		default: unreachable(); return 0;
+		default: return 0; // REASON: An unknown castling letter is a recoverable FEN error.
 		}
 	}
 

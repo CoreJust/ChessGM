@@ -151,6 +151,8 @@ namespace movegen {
 	enum GenerationMode : ufast8 {
 		ALL_MOVES, // Generating all the pseudo-legal moves
 		CAPTURES, // Generating only captures and queen promotions
+		TACTICAL, // Captures and all promotions
+		QUIETS, // Non-captures other than promotions
 		CHECK_EVASIONS, // Generating moves while in check
 		QUIET_CHECKS // Non-capturing checks (so as not to generate moves as in captures)
 	};

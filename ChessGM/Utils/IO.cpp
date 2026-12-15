@@ -18,6 +18,9 @@
 
 #include "IO.h"
 #include <cassert>
+#include <ctype.h>
+#include <charconv>
+#include <stdio.h>
 #include <queue>
 
 #ifdef _WIN32
@@ -31,7 +34,6 @@
 #endif // _WIN32
 
 #include "ChessGMInfo.h"
-#include "StringUtils.h"
 #include "Engine/TranspositionTable.h"
 
 ///  GLOBAL VARIABLES  ///
@@ -40,9 +42,9 @@ io::Output io::g_out;
 std::ofstream io::Output::s_logFile;
 
 io::IOMode g_mode;
-u32 g_xboardVersion; // For Xboard mode only
 std::string g_cmd; // For commands
 std::string g_allArguments;
+static constexpr std::string_view COMMAND_WHITESPACE = " \t\r\n\v\f";
 
 
 #ifdef _WIN32
@@ -74,11 +76,16 @@ void initForXboard() {
 	std::vector<std::string> args;
 	std::string cmd = io::getCommand(args);
 
-	if (cmd != "protover") {
+	if (cmd != "protover" || args.size() != 1) {
 		exit(1);
 	}
 
-	g_xboardVersion = str_utils::fromString<u32>(args[0]);
+	u32 version;
+	const auto* end = args[0].data() + args[0].size();
+	const auto [ptr, error] = std::from_chars(args[0].data(), end, version);
+	if (error != std::errc() || ptr != end || version < 2) {
+		exit(1);
+	}
 
 	io::g_out << "feature ping=1 setboard=1 playother=0 san=0 usermove=1 time=1 draw=1 reuse=1 analyze=1 myname=\""
 		<< ENGINE_NAME << " " << ENGINE_VERSION << " by " << AUTHOR_NAME << "\"" << std::endl
@@ -87,7 +94,7 @@ void initForXboard() {
 		<< " 1 " << engine::TranspositionTable::MAX_SIZE_MB << "\"" << std::endl
 		<< "feature option=\"MoveOverhead -spin " << options::g_moveOverhead
 		<< " 0 " << options::MAX_MOVE_OVERHEAD << "\"" << std::endl
-		<< "feature ics=1 name=1 pause=1 colors=0 nps=1 smp=1 done=1" << std::endl;
+		<< "feature ics=1 name=1 pause=0 colors=0 nps=0 smp=1 memory=1 done=1" << std::endl;
 }
 
 void initForUCI() {
@@ -95,6 +102,7 @@ void initForUCI() {
 		<< "id author " << AUTHOR_NAME << std::endl
 		<< "option name Hash type spin default " << engine::TranspositionTable::sizeMB()
 		<< " min 1 max " << engine::TranspositionTable::MAX_SIZE_MB << std::endl
+		<< "option name Clear Hash type button" << std::endl
 		<< "option name Move Overhead type spin default " << options::g_moveOverhead
 		<< " min 0 max " << options::MAX_MOVE_OVERHEAD << std::endl
 		<< "option name Threads type spin default " << options::g_threads
@@ -109,6 +117,11 @@ void initForUCI() {
 
 io::IOMode requestIOMode() {
 	auto cmd = io::getLine();
+	const size_t first = cmd.find_first_not_of(COMMAND_WHITESPACE);
+	if (first == std::string_view::npos) {
+		return io::IOMode::CONSOLE;
+	}
+	cmd = cmd.substr(first, cmd.find_last_not_of(COMMAND_WHITESPACE) - first + 1);
 
 	if (cmd == "uci") {
 		return io::IOMode::UCI;
@@ -164,7 +177,11 @@ void io::init() {
 
 	// General initialization
 	std::cout.setf(std::ios::unitbuf);
-	std::ios_base::sync_with_stdio(false);
+	if (g_isPipe) {
+		setvbuf(stdin, nullptr, _IONBF, 0);
+	} else {
+		std::ios_base::sync_with_stdio(false);
+	}
 
 	g_mode = requestIOMode();
 	switch (g_mode) {
@@ -204,26 +221,31 @@ std::string io::getCommand(std::vector<std::string>& args, const bool lookInQueu
 	}
 
 	getLine();
-	size_t i = 0;
-
 	args.clear();
+	g_allArguments.clear();
+
+	const size_t start = g_cmd.find_first_not_of(COMMAND_WHITESPACE);
+	if (start == std::string::npos) {
+		return {};
+	}
 
 	// Command
-	while (i < g_cmd.size() && !isspace(g_cmd[i])) i++;
-	std::string cmd = g_cmd.substr(0, i);
-	g_allArguments = "";
+	size_t i = start;
+	while (i < g_cmd.size() && !isspace(u8(g_cmd[i]))) i++;
+	std::string cmd = g_cmd.substr(start, i - start);
 
-	// Check if the command has no arguments
-	if (i >= g_cmd.size()) {
+	const size_t argumentsBegin = g_cmd.find_first_not_of(COMMAND_WHITESPACE, i);
+	if (argumentsBegin == std::string::npos) {
 		return cmd;
 	}
 
 	// Arguments
+	i = argumentsBegin;
 	size_t from = i; // The character after the previous whitespace
 	while (i < g_cmd.size()) {
 		// Skipping whitespaces
-		while (i < g_cmd.size() && isspace(g_cmd[i])) from = ++i;
-		while (i < g_cmd.size() && !isspace(g_cmd[i])) ++i;
+		while (i < g_cmd.size() && isspace(static_cast<unsigned char>(g_cmd[i]))) from = ++i;
+		while (i < g_cmd.size() && !isspace(static_cast<unsigned char>(g_cmd[i]))) ++i;
 
 		if (i != from) {
 			args.emplace_back(g_cmd.substr(from, i - from));
@@ -238,7 +260,7 @@ std::string io::getCommand(std::vector<std::string>& args, const bool lookInQueu
 		}
 	}
 
-	g_allArguments = g_cmd.substr(cmd.size() + 1);
+	g_allArguments = g_cmd.substr(argumentsBegin);
 	return cmd;
 }
 
@@ -248,12 +270,6 @@ std::string_view io::getAllArguments() noexcept {
 
 io::IOMode io::getMode() {
 	return g_mode;
-}
-
-u32 io::getXboardVersion() {
-	assert(g_mode == IOMode::XBOARD);
-
-	return g_xboardVersion;
 }
 
 bool io::hasInput() {

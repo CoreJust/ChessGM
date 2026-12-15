@@ -33,7 +33,6 @@ namespace options {
 	std::string g_bookFile;
 	std::string g_syzygyPath;
 
-	bool g_randomMode = false; 
 	bool g_forceMode = false;
 	bool g_analyzeMode = false;
 	bool g_postMode = true;
@@ -41,8 +40,14 @@ namespace options {
 
 	bool g_isThinking = false;
 	bool g_isIllegalPosition = false;
-	bool g_isPlayingAgainstSelf = false; 
+	bool g_isPlayingAgainstSelf = false;
 	bool g_isComputerOpponent = false;
+
+	static constexpr u32 ENGINE_MEMORY_MB = 12;
+	static constexpr u32 SEARCH_THREAD_MEMORY_MB = 3;
+	static u32 s_memoryLimitMB = 0;
+	static u32 s_requestedThreads = g_threads;
+	static std::optional<u32> s_requestedHashMB;
 
 	static bool parseUnsigned(std::string_view value, u32& result) {
 		if (value.empty()) {
@@ -54,9 +59,53 @@ namespace options {
 		return error == std::errc() && ptr == end;
 	}
 
+	static u32 hashBudgetMB(u32 memoryMB, u32 threads) {
+		// Reserve space for weights, attack tables and runtime overhead, plus
+		// the search stack, history tables and evaluation cache for each thread.
+		const u32 reserveMB = ENGINE_MEMORY_MB + SEARCH_THREAD_MEMORY_MB * threads;
+		return memoryMB > reserveMB
+			? std::min(memoryMB - reserveMB, engine::TranspositionTable::MAX_SIZE_MB)
+			: 0;
+	}
+
 	bool setHashSize(std::string_view value) {
 		u32 sizeMB;
-		return parseUnsigned(value, sizeMB) && engine::TranspositionTable::setSize(sizeMB);
+		if (!parseUnsigned(value, sizeMB) || !sizeMB || sizeMB > engine::TranspositionTable::MAX_SIZE_MB) {
+			return false;
+		}
+		const u32 effectiveMB = s_memoryLimitMB
+			? std::min(sizeMB, hashBudgetMB(s_memoryLimitMB, g_threads))
+			: sizeMB;
+		if (!engine::TranspositionTable::setSize(effectiveMB)) {
+			return false;
+		}
+		s_requestedHashMB = sizeMB;
+		return true;
+	}
+
+	static u32 threadsWithinMemory(u32 memoryMB) {
+		return memoryMB > ENGINE_MEMORY_MB
+			? (memoryMB - ENGINE_MEMORY_MB - 1) / SEARCH_THREAD_MEMORY_MB
+			: 0;
+	}
+
+	bool setMemoryLimit(std::string_view value) {
+		u32 memoryMB;
+		if (!parseUnsigned(value, memoryMB)) {
+			return false;
+		}
+		const u32 threads = std::min(s_requestedThreads, threadsWithinMemory(memoryMB));
+		if (!threads) {
+			return false;
+		}
+		const u32 hashMB = hashBudgetMB(memoryMB, threads);
+		if (!engine::TranspositionTable::setSize(std::min(hashMB, s_requestedHashMB.value_or(hashMB)))) {
+			return false;
+		}
+
+		g_threads = threads;
+		s_memoryLimitMB = memoryMB;
+		return true;
 	}
 
 	bool setMoveOverhead(std::string_view value) {
@@ -75,6 +124,7 @@ namespace options {
 			return false;
 		}
 
+		s_requestedThreads = threads;
 		g_threads = threads;
 		return true;
 	}
@@ -85,7 +135,18 @@ namespace options {
 			return false;
 		}
 
-		g_threads = std::min(limit, MAX_THREADS);
+		const u32 requested = std::min(limit, MAX_THREADS);
+		u32 threads = requested;
+		if (s_memoryLimitMB) {
+			threads = std::min(threads, threadsWithinMemory(s_memoryLimitMB));
+			const u32 hashMB = hashBudgetMB(s_memoryLimitMB, threads);
+			if (!engine::TranspositionTable::setSize(std::min(hashMB, s_requestedHashMB.value_or(hashMB)))) {
+				return false;
+			}
+		}
+
+		s_requestedThreads = requested;
+		g_threads = threads;
 		return true;
 	}
 

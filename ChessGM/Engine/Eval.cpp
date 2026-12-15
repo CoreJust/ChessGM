@@ -17,312 +17,212 @@
 */
 
 #include "Eval.h"
-#include "PawnHashTable.h"
+#include "BoardNet.h"
+#include <bit>
+#include <filesystem>
+#include <fstream>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace engine {
-	const BitBoard OUTPOSTS_BB[Color::VALUES_COUNT] = {
-		// Black
-		BitBoard::fromRank(Rank::R5).b_or(BitBoard::fromRank(Rank::R4)).b_or(BitBoard::fromRank(Rank::R3))
-			.b_and(BitBoard::fromFile(File::A).b_or(BitBoard::fromFile(File::H)).b_not()),
-
-		// White
-		BitBoard::fromRank(Rank::R4).b_or(BitBoard::fromRank(Rank::R5)).b_or(BitBoard::fromRank(Rank::R6))
-			.b_and(BitBoard::fromFile(File::A).b_or(BitBoard::fromFile(File::H)).b_not())
-	};
-
-	// Checks if the current position is drawish from the stonger side's POV
-	template<Color::Value StrongSide>
-	CM_PURE bool isDrawishEndgame(Board& board, const u8 strongMat, const u8 weakMat) {
-		constexpr Color WeakSide = Color(StrongSide).getOpposite();
-
-		switch (strongMat + weakMat) {
-		case 3: return true; // King and a minor piece against a bare king
-		case 6: // King and 2 minor pieces versus a bare king or king and a minor piece versus king and a minor piece
-			if (strongMat == 3) { // King and a minor piece versus king and a minor piece
-				return true;
-			} else { // King and 2 minor pieces versus a bare king
-				if (board.bishops(StrongSide) == BitBoard::EMPTY) { // KNNK since there are no bishops
-					return true;
-				} else if (board.hasOnlySameColoredBishops(StrongSide)) {
-					return true; // King and same-colored bishops versus a bare king
-				} else {
-					return false;
-				}
-			}
-		case 9: // Three minor pieces on the board
-			if (strongMat == 6) { // King and 2 minor pieces versus a king and a minor piece
-				// 2 bishops versus a bishop or 2 minors but bishop pair versus a knight is a draw
-				// 2 same-colored bishops also cannot lead to a win
-				if (board.knights(StrongSide) != BitBoard::EMPTY 
-					|| board.bishops(WeakSide) == BitBoard::EMPTY 
-					|| board.hasOnlySameColoredBishops(StrongSide)) {
-					return true;
-				} else {
-					return false;
-				}
-			} else {
-				return false;
-			}
-		default: return false;
-		}
+	bool loadBoardNet(const char* executable) {
+		static_assert(std::endian::native == std::endian::little);
+#ifdef _WIN32
+		// argv[0] can lose characters outside the Windows code page.
+		wchar_t module[32768];
+		const auto length = GetModuleFileNameW(nullptr, module, std::size(module));
+		if (!length || length == std::size(module)) return false;
+		std::filesystem::path path(module);
+#else
+		std::error_code error;
+		auto path = std::filesystem::canonical(executable, error);
+		if (error) return false;
+#endif
+		std::ifstream file(path.replace_filename("BoardNet.bin"), std::ios::binary);
+		auto& weights = boardnet::weights;
+		return file.read(reinterpret_cast<char*>(&weights), sizeof(weights)) && file.peek() == EOF && !file.bad();
 	}
 
-	// Checks if the current position is drawish
-	CM_PURE bool isDrawishEndgame(Board& board) {
-		const u8 wMat = board.materialByColor(Color::WHITE);
-		const u8 bMat = board.materialByColor(Color::BLACK);
-		if (wMat + bMat > 9) { // Does not consider too complex endgames
-			return false;
+	template<PieceType::Value Type>
+	static BitBoard attacksByType(BitBoard pieces, BitBoard occupied) noexcept {
+		BitBoard attacks = BitBoard::EMPTY;
+		while (pieces) {
+			attacks |= BitBoard::attacksOf(Type, pieces.pop(), occupied);
 		}
-
-		const bool hasWPawns = board.byPiece(Piece::PAWN_WHITE) != BitBoard::EMPTY;
-		const bool hasBPawns = board.byPiece(Piece::PAWN_BLACK) != BitBoard::EMPTY;
-		if (hasWPawns || hasBPawns) { // Does not consider endgames with pawns
-			return false;
-		}
-
-		return wMat > bMat 
-			? isDrawishEndgame<Color::WHITE>(board, wMat, bMat) 
-			: isDrawishEndgame<Color::BLACK>(board, bMat, wMat);
+		return attacks;
 	}
 
-	// Endgame with king, knight, bishop versus bare king
-	template<Color::Value StrongSide>
-	CM_PURE Value evalKBNK(Board& board) {
-		const Square enemyKing = board.king(Color(StrongSide).getOpposite());
-		const u8 kingKingTropism = Square::distance(enemyKing, board.king(StrongSide));
-
-		if (board.byPiece(Piece(StrongSide, PieceType::BISHOP)).b_and(BitBoard::fromColor(Color::WHITE))) {
-			constexpr Square corner1 = Square::A8;
-			constexpr Square corner2 = Square::H1;
-
-			return kingKingTropism - std::min(Square::distance(corner1, enemyKing), Square::distance(corner2, enemyKing)) * 5;
-		} else {
-			constexpr Square corner1 = Square::H8;
-			constexpr Square corner2 = Square::A1;
-
-			return kingKingTropism - std::min(Square::distance(corner1, enemyKing), Square::distance(corner2, enemyKing)) * 5;
-		}
+	static BitBoard neuralNonPawnAttacks(const Board& board, Color side, BitBoard occupied) noexcept {
+		return attacksByType<PieceType::KING>(board.byPiece(Piece(side, PieceType::KING)), occupied)
+			| attacksByType<PieceType::KNIGHT>(board.knights(side), occupied)
+			| attacksByType<PieceType::BISHOP>(board.bishopsAndQueens(side), occupied)
+			| attacksByType<PieceType::ROOK>(board.rooksAndQueens(side), occupied);
 	}
 
-	// Evaluation in case when there is a bare king versus some pieces and enemy king
-	// Returns evaluation from the moving side POV
-	CM_PURE Value evalSoleKingXPieces(Board& board) {
-		Value result = 0;
-		
-		if (board.materialByColor(Color::WHITE) == 0) { // Bare white king
-			if (board.materialByColor(Color::BLACK) == 6 && board.byPiece(Piece::BISHOP_BLACK) && board.byPiece(Piece::KNIGHT_BLACK)) {
-				result = -SURE_WIN + evalKBNK<Color::BLACK>(board);
-			} else {
-				result = -scores::KING_PUSH_TO_CORNER[board.king(Color::WHITE)] - SURE_WIN;
-			}
-		} else {
-			if (board.materialByColor(Color::WHITE) == 6 && board.byPiece(Piece::BISHOP_WHITE) && board.byPiece(Piece::KNIGHT_WHITE)) {
-				result = SURE_WIN - evalKBNK<Color::WHITE>(board);
-			} else {
-				result = scores::KING_PUSH_TO_CORNER[board.king(Color::BLACK)] + SURE_WIN;
-			}
+	namespace {
+		constexpr u32 EvalCacheIndexBits = 13;
+		constexpr u32 EvalCacheSize = 1u << EvalCacheIndexBits;
+
+		struct EvalPosition {
+			BitBoard white;
+			BitBoard typeLow;
+			BitBoard typeMiddle;
+			BitBoard typeHigh;
+
+			bool operator==(const EvalPosition&) const noexcept = default;
+		};
+
+		EvalPosition evalPosition(const Board& board) noexcept {
+			const auto pawns = board.byPieceType(PieceType::PAWN);
+			const auto knights = board.byPieceType(PieceType::KNIGHT);
+			const auto bishops = board.byPieceType(PieceType::BISHOP);
+			const auto rooks = board.byPieceType(PieceType::ROOK);
+			const auto queens = board.byPieceType(PieceType::QUEEN);
+			const auto kings = board.byPieceType(PieceType::KING);
+
+			// Three planes encode distinct nonzero types and zero for empty.
+			return {board.byColor(Color::WHITE), pawns | bishops | queens,
+				knights | bishops | kings, rooks | queens | kings};
 		}
 
-		return (-1 + 2 * (board.side() == Color::WHITE)) * result;
+		struct EvalAttacks {
+			BitBoard whitePawns;
+			BitBoard whiteOthers;
+			BitBoard blackPawns;
+			BitBoard blackOthers;
+		};
+
+		struct KingFeatures {
+			i32 flip;
+			i32 offset;
+
+			bool operator==(const KingFeatures&) const noexcept = default;
+		};
+
+		KingFeatures kingFeatures(Square king, i32 flip) noexcept {
+			const i32 square = king.value() ^ (flip & 63);
+			const i32 region = square >= 16 ? 3 : (std::min)(square & 7, 2);
+			return {flip, region * 6912};
+		}
+
+		struct FeatureRows {
+			u16 white;
+			u16 black;
+		};
+
+		struct EvalAccumulator {
+			EvalPosition position;
+			EvalAttacks attacks;
+			KingFeatures whiteKing;
+			KingFeatures blackKing;
+			BitBoard occupied;
+			boardnet::Accumulator white;
+			boardnet::Accumulator black;
+			FeatureRows rows[64];
+			bool valid;
+		};
+
+		thread_local EvalAccumulator evalAccumulator{};
+
+		Value evalUncached(const Board& board, const EvalPosition& position) noexcept {
+			auto& previous = evalAccumulator;
+			const BitBoard occupied = board.allPieces();
+			const auto pieceCount = occupied.popcnt();
+			const BitBoard whitePawns = board.pawns(Color::WHITE).pawnAttackedSquares<Color::WHITE>();
+			const BitBoard blackPawns = board.pawns(Color::BLACK).pawnAttackedSquares<Color::BLACK>();
+			const EvalAttacks attacks{
+				whitePawns, neuralNonPawnAttacks(board, Color::WHITE, occupied) & ~whitePawns,
+				blackPawns, neuralNonPawnAttacks(board, Color::BLACK, occupied) & ~blackPawns};
+			const auto whiteSquare = board.king(Color::WHITE);
+			const auto blackSquare = board.king(Color::BLACK);
+			const auto whiteKing = kingFeatures(whiteSquare, (whiteSquare.value() & 4) ? 7 : 0);
+			const auto blackKing = kingFeatures(blackSquare, 120 ^ ((blackSquare.value() & 4) ? 7 : 0));
+
+			BitBoard remove = BitBoard::EMPTY;
+			BitBoard add = occupied;
+			bool rebuild = !previous.valid || previous.whiteKing != whiteKing || previous.blackKing != blackKing;
+			if (!rebuild) {
+				const BitBoard dirty = (occupied | previous.occupied) & (
+					(position.white ^ previous.position.white)
+					| (position.typeLow ^ previous.position.typeLow)
+					| (position.typeMiddle ^ previous.position.typeMiddle)
+					| (position.typeHigh ^ previous.position.typeHigh)
+					| (attacks.whitePawns ^ previous.attacks.whitePawns)
+					| (attacks.whiteOthers ^ previous.attacks.whiteOthers)
+					| (attacks.blackPawns ^ previous.attacks.blackPawns)
+					| (attacks.blackOthers ^ previous.attacks.blackOthers));
+				remove = previous.occupied & dirty;
+				add = occupied & dirty;
+				rebuild = remove.popcnt() + add.popcnt() >= pieceCount;
+			}
+			if (rebuild) {
+				previous.white = boardnet::Accumulator{};
+				previous.black = boardnet::Accumulator{};
+				remove = BitBoard::EMPTY;
+				add = occupied;
+			}
+
+			while (remove) {
+				const auto rows = previous.rows[remove.pop().value()];
+				previous.white.subtract(boardnet::weights.input[rows.white]);
+				previous.black.subtract(boardnet::weights.input[rows.black]);
+			}
+			while (add) {
+				const Square sq = add.pop();
+				const i32 token = (i32(board[sq].value()) - 2) * 64 + i32(sq.value());
+				const i32 wa = attacks.whitePawns.test(sq) ? 2 : i32(attacks.whiteOthers.test(sq));
+				const i32 ba = attacks.blackPawns.test(sq) ? 2 : i32(attacks.blackOthers.test(sq));
+				const auto whiteRow = static_cast<u16>(whiteKing.offset + (token ^ whiteKing.flip) + (3 * wa + ba) * 768);
+				const auto blackRow = static_cast<u16>(blackKing.offset + (token ^ blackKing.flip) + (3 * ba + wa) * 768);
+				previous.rows[sq.value()] = {whiteRow, blackRow};
+				previous.white.add(boardnet::weights.input[whiteRow]);
+				previous.black.add(boardnet::weights.input[blackRow]);
+			}
+			previous.position = position;
+			previous.attacks = attacks;
+			previous.whiteKing = whiteKing;
+			previous.blackKing = blackKing;
+			previous.occupied = occupied;
+			previous.valid = true;
+
+			// Projection clips its copies. The thread-local sums stay in the packed i16 domain.
+			const i32 phase = std::min<i32>(7, (pieceCount - 1) / 4);
+			const i32 score = boardnet::score(board, phase, previous.white, previous.black);
+			return static_cast<Value>(score);
+		}
+
+		struct EvalCacheEntry {
+			EvalPosition position;
+			Hash hash;
+			u32 state;
+			Value value;
+			bool valid;
+		};
+
+		thread_local EvalCacheEntry evalCache[EvalCacheSize]{};
 	}
 
-	// Evaluation by side for the endgame with pawns and kings only
-	template<Color::Value Side>
-	CM_PURE Value evalPawnEndgame(Board& board, const PawnHashEntry& entry) {
-		constexpr Color::Value OppositeSide = Color(Side).getOpposite().value();
-
-		Value result = board.scoreByColor(Side).endgame();
-		const Square enemyKingSq = board.king(OppositeSide);
-		const Square ourKingSq = board.king(Side);
-
-		// Everything related purely to pawns is pre-evaluated
-		result += entry.pawnEvaluation[Side].endgame();
-
-		// Passed
-		BitBoard pawns = entry.pawns[Side];
-		BitBoard passed = entry.passed.b_and(pawns);
-		BB_FOR_EACH(sq, pawns) {
-			if (passed.test(sq)) {
-				// Rule of the square
-				const Square promotionSq = Square(sq.getFile(), Rank::makeRelativeRank(Side, Rank::R8));
-				const bool isEnemySideToMove = board.side() != Side;
-				if (std::min(u8(5), Square::distance(sq, promotionSq)) < (Square::distance(enemyKingSq, promotionSq) - isEnemySideToMove)) {
-					result += scores::SQUARE_RULE_PASSED;
-				}
-
-				// King passed tropism
-				result += scores::KING_PASSED_TROPISM * Square::manhattanClosedness(ourKingSq, sq);
-				result -= scores::KING_PASSED_TROPISM * Square::manhattanClosedness(enemyKingSq, sq);
-			} else {
-				// King pawn tropism
-				result += scores::KING_PAWN_TROPISM * Square::manhattanClosedness(ourKingSq, sq);
-				result -= scores::KING_PAWN_TROPISM * Square::manhattanClosedness(enemyKingSq, sq);
-			}
+	void resetEvalCache() noexcept {
+		evalAccumulator.valid = false;
+		for (auto& entry : evalCache) {
+			entry.valid = false;
 		}
-
-		return result;
-	}
-
-	// Evaluation by side
-	template<Color::Value Side>
-	CM_PURE Score evalSide(Board& board, const PawnHashEntry& entry) {
-		constexpr Color::Value OppositeSide = Color(Side).getOpposite().value();
-		constexpr Direction::Value Up = Direction::makeRelativeDirection(Side, Direction::UP).value();
-		constexpr Direction::Value Down = Direction::makeRelativeDirection(Side, Direction::DOWN).value();
-
-
-		Score result = board.scoreByColor(Side);
-		const BitBoard ourPieces = board.byColor(Side);
-		const BitBoard occ = ourPieces.b_or(board.byColor(OppositeSide));
-
-		const BitBoard ourPawnsAttacks = entry.pawns[Side].pawnAttackedSquares<Side>();
-		const BitBoard enemyPawnsAttacks = entry.pawns[OppositeSide].pawnAttackedSquares<OppositeSide>();
-		const BitBoard attackableSquares = ourPieces.b_or(enemyPawnsAttacks).b_not(); // Squares accounted when evaluating mobility
-		const BitBoard outpostSquares = OUTPOSTS_BB[Side].b_and(ourPawnsAttacks);
-
-		const BitBoard king = BitBoard::fromSquare(board.king(Side));
-		const BitBoard kingFiles = king.b_or(king.neighbouringSquares());
-		const BitBoard ourPawns = entry.pawns[Side];
-		const BitBoard nearSquares = kingFiles.shift(Up);
-		const BitBoard nearShelter = nearSquares.b_and(ourPawns);
-		const BitBoard farShelter = nearSquares.shift(Up).b_and(ourPawns).b_and(nearShelter.shift(Up).b_not());
-		result += scores::KING_SHELTER_NEAR * nearShelter.popcnt();
-		result += scores::KING_SHELTER_FAR * farShelter.popcnt();
-
-
-		///  PAWNS   ///
-		
-		// Everything related purely to pawns is pre-evaluated
-		result += entry.pawnEvaluation[Side];
-
-		// Passed
-		BitBoard pieces = entry.passed.b_and(entry.pawns[Side]);
-		BB_FOR_EACH(sq, pieces) {
-			// Rook behind a passed
-			if (BitBoard rooksBehind = board.byPiece(Piece(Side, PieceType::ROOK)).b_and(BitBoard::directionBits<Down>(sq)); rooksBehind) {
-				Square rookSq = Side == Color::WHITE ? rooksBehind.msb() : rooksBehind.lsb();
-				if (occ.b_and(BitBoard::betweenBits(sq, rookSq)) == BitBoard::EMPTY) { // Nothing between the rook and the passed
-					result += scores::ROOK_BEHIND_PASSED_PAWN;
-				}
-			}
-
-			// Blocked passed
-			if (board[sq.shift(Up)] == Piece(OppositeSide, PieceType::KNIGHT) || board[sq.shift(Up)] == Piece(OppositeSide, PieceType::BISHOP)) {
-				result += scores::MINOR_PASSED_BLOCKED;
-			}
-		}
-
-
-		///  KNIGHTS  ///
-
-		pieces = board.knights(Side);
-		BB_FOR_EACH(sq, pieces) {
-			BitBoard attacks = BitBoard::pseudoAttacks<PieceType::KNIGHT>(sq).b_and(attackableSquares);
-
-			// Mobility
-			result += scores::KNIGHT_MOBILITY[attacks.popcnt()];
-
-			// Outpost
-			if (outpostSquares.test(sq) && BitBoard::directionBits<Up>(sq).b_and(enemyPawnsAttacks) == BitBoard::EMPTY) {
-				result += scores::OUTPOST * 2;
-			} else {
-				BitBoard reachable = attacks.b_and(outpostSquares).b_and(occ.b_not());
-				BB_FOR_EACH(target, reachable) {
-					if (BitBoard::directionBits<Up>(target).b_and(enemyPawnsAttacks) == BitBoard::EMPTY) {
-						result += scores::KNIGHT_REACHABLE_OUTPOST;
-						break;
-					}
-				}
-			}
-		}
-
-
-		///  BISHOPS  ///
-
-		// Bishop pair
-		if (board.hasDifferentColoredBishops(Side)) {
-			result += scores::BISHOP_PAIR;
-		}
-
-		pieces = board.bishops(Side);
-		BB_FOR_EACH(sq, pieces) {
-			BitBoard attacks = BitBoard::attacksOf(PieceType::BISHOP, sq, occ).b_and(attackableSquares);
-
-			// Mobility
-			result += scores::BISHOP_MOBILITY[attacks.popcnt()];
-
-			// Outpost
-			if (outpostSquares.test(sq) && BitBoard::directionBits<Up>(sq).b_and(enemyPawnsAttacks) == BitBoard::EMPTY) {
-				result += scores::OUTPOST;
-			}
-		}
-
-
-		///  ROOKS  ///
-
-		pieces = board.rooks(Side);
-		BB_FOR_EACH(sq, pieces) {
-			BitBoard attacks = BitBoard::attacksOf(PieceType::ROOK, sq, occ).b_and(attackableSquares);
-
-			// Mobility
-			result += scores::ROOK_MOBILITY[attacks.popcnt()];
-
-			// Rook on (semi)open file
-			const BitBoard file = BitBoard::fromFile(sq.getFile());
-			if (entry.pawns[Side].b_and(file) == BitBoard::EMPTY) { // No our pawns on the file
-				if (entry.pawns[OppositeSide].b_and(file) == BitBoard::EMPTY) { // No enemy pawns as well
-					result += scores::ROOK_ON_OPEN_FILE;
-				} else {
-					result += scores::ROOK_ON_SEMIOPEN_FILE;
-				}
-			}
-		}
-
-
-		///  QUEEN  ///
-
-		pieces = board.queens(Side);
-		BB_FOR_EACH(sq, pieces) {
-			BitBoard attacks = BitBoard::attacksOf(PieceType::QUEEN, sq, occ).b_and(attackableSquares);
-
-			// Mobility
-			result += scores::QUEEN_MOBILITY[attacks.popcnt()];
-		}
-		
-
-		return result;
 	}
 
 	Value eval(Board& board) {
+		const Hash hash = board.hash();
+		const u32 state = u32(board.side().value()) | (u32(board.castleRight()) << 8)
+			| (u32(board.ep().value()) << 16);
+		const Hash indexHash = (hash ^ state) * 0x9e3779b97f4a7c15ull;
+		auto& entry = evalCache[indexHash >> (64 - EvalCacheIndexBits)];
+		const auto position = evalPosition(board);
+		if (entry.valid && entry.hash == hash && entry.state == state && entry.position == position) {
+			return entry.value;
+		}
 
-
-		///  ENDGAMES  ///
-
-		if (!board.hasNonPawns(Color::WHITE) && !board.hasNonPawns(Color::BLACK)) { // Pawn endgame
-			const PawnHashEntry& entry = PawnHashTable::getOrScanPHE(board);
-			Value result = evalPawnEndgame<Color::WHITE>(board, entry) - evalPawnEndgame<Color::BLACK>(board, entry);
-			result *= (-1 + 2 * (board.side() == Color::WHITE));
-
-			return result + scores::TEMPO_SCORE.endgame();
-		} else if (isDrawishEndgame(board)) { // Drawish endgame
-			return 0;
-		} else if (board.materialByColor(Color::WHITE) == 0 || board.materialByColor(Color::BLACK) == 0) { // KXK
-			return evalSoleKingXPieces(board);
-		} 
-
-
-		// General evaluation
-		const PawnHashEntry& entry = PawnHashTable::getOrScanPHE(board);
-		Score score = evalSide<Color::WHITE>(board, entry) - evalSide<Color::BLACK>(board, entry);
-
-
-		///  RESULTS  ///
-
-		Material material = board.materialByColor(Color::WHITE) + board.materialByColor(Color::BLACK);
-		Value result = score.collapse(material);
-		result *= (-1 + 2 * (board.side() == Color::WHITE));
-
-		return result + scores::TEMPO_SCORE.collapse(material);
+		const auto value = evalUncached(board, position);
+		entry = {position, hash, state, value, true};
+		return value;
 	}
 }

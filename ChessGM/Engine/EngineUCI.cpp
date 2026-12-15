@@ -24,9 +24,10 @@
 #include "Utils/CommandHandlingUtils.h"
 #include "Utils/StringUtils.h"
 #include "OpeningBook.h"
-#include "PawnHashTable.h"
+#include "Eval.h"
 #include "Search.h"
 #include "Syzygy.h"
+#include "Scores.h"
 #include "TranspositionTable.h"
 
 namespace engine {
@@ -92,8 +93,17 @@ namespace engine {
 			CASE_CMD_WITH_VARIANT("quit", "q", 0, 0) return false;
 			CASE_CMD("debug", 1, 1) options::g_debugMode = (args[0] == "on"); break;
 			CASE_CMD("isready", 0, 0) io::g_out << "readyok" << std::endl; break;
-			CASE_CMD("setoption", 4, 5) {
-				if (args[0] != "name" || args[args.size() - 2] != "value") {
+			CASE_CMD("setoption", 3, 5) {
+				if (args[0] != "name") {
+					break;
+				}
+				if (args.size() == 3) {
+					if (isOptionName(args[1], "Clear") && isOptionName(args[2], "Hash")) {
+						TranspositionTable::clear();
+					}
+					break;
+				}
+				if (args[args.size() - 2] != "value") {
 					break;
 				}
 
@@ -130,7 +140,7 @@ namespace engine {
 				hasNewGame = true;
 				newGame();
 				TranspositionTable::clear();
-				PawnHashTable::reset();
+				resetEvalCache();
 			} break;
 			CASE_CMD("position", 1, 9999) {
 				auto movesFrom = std::find(args.begin() + 1, args.end(), "moves");
@@ -142,7 +152,9 @@ namespace engine {
 						fen += ' ';
 						fen += *it;
 					}
-					setPosition(fen);
+					if (!setPosition(fen)) {
+						break;
+					}
 				} else {
 					break;
 				}
@@ -158,6 +170,10 @@ namespace engine {
 				}
 			} break;
 			CASE_CMD("go", 0, 9999) {
+				if (!g_board.byPiece(Piece::KING_WHITE) || !g_board.byPiece(Piece::KING_BLACK)) {
+					io::g_out << "bestmove 0000" << std::endl;
+					break;
+				}
 				g_limits.makeInfinite();
 
 				bool infinite = false;
@@ -218,6 +234,11 @@ namespace engine {
 	}
 
 	void checkUCI(std::string cmd, const std::vector<std::string>& args) {
+		if (cmd == "isready" && args.empty()) {
+			io::g_out << "readyok" << std::endl;
+			return;
+		}
+
 		const static Hash s_acceptedCommands[] = { // Commands that are handled right away
 			HASH_OF("stop"), HASH_OF("quit")
 		};

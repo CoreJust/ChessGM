@@ -15,19 +15,26 @@ add_executable(ChessGM
     ChessGM/Engine/MovePicker.cpp
     ChessGM/Engine/OpeningBook.cpp
     ChessGM/Engine/Options.cpp
-    ChessGM/Engine/PawnHashTable.cpp
-    ChessGM/Engine/Scores.cpp
     ChessGM/Engine/Search.cpp
     ChessGM/Engine/Syzygy.cpp
     ChessGM/Engine/Test.cpp
     ChessGM/Engine/TranspositionTable.cpp
-    ChessGM/Engine/Tuning.cpp
     ChessGM/Utils/CommandHandlingUtils.cpp
     ChessGM/Utils/ConsoleColor.cpp
     ChessGM/Utils/IO.cpp
     ChessGM/Utils/StringUtils.cpp
     third_party/fathom/src/tbprobe.c
 )
+
+add_custom_target(BoardNetWeights
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ChessGM>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/ChessGM/Engine/BoardNet.bin"
+        "$<TARGET_FILE_DIR:ChessGM>/BoardNet.bin"
+    VERBATIM
+)
+add_dependencies(ChessGM BoardNetWeights)
+
 # Fathom supports C++20 as well as C11. Use C++ atomics on MSVC.
 set_source_files_properties(third_party/fathom/src/tbprobe.c PROPERTIES LANGUAGE CXX)
 target_include_directories(ChessGM PRIVATE ChessGM third_party/fathom/src)
@@ -38,6 +45,10 @@ set_target_properties(ChessGM PROPERTIES
 )
 
 if(MSVC)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1920)
+        string(REGEX REPLACE "(^|[ \t])/Ob2([ \t]|$)" "\\1/Ob3\\2"
+            CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+    endif()
     set_property(SOURCE third_party/fathom/src/tbprobe.c APPEND PROPERTY COMPILE_OPTIONS /Zc:__cplusplus)
     set_property(SOURCE third_party/fathom/src/tbprobe.c APPEND PROPERTY COMPILE_DEFINITIONS
         _CRT_SECURE_NO_WARNINGS

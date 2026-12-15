@@ -20,12 +20,6 @@
 
 #ifdef _WIN32
 #include <Windows.h>
-#include <conio.h>
-#else
-#include <term.h>
-#include <unistd.h>
-#include <sys/types.h>
-#include <sys/ioctl.h>
 #endif // _WIN32
 
 std::ostream& io::operator<<(std::ostream& out, const ConsoleColor color) {

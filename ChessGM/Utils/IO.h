@@ -19,6 +19,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <fstream>
 
@@ -27,7 +28,7 @@
 
 /*
 *	IO(.h/.cpp) contains functions for I/O usage.
-* 
+*
 *	It initializes I/O, requests the working mode (own console / XBoard / UCI), and then just
 *	provides some simple interface for using I/O.
 */
@@ -37,8 +38,6 @@ namespace io {
 		CONSOLE = 0, // Own console interface
 		XBOARD,
 		UCI,
-
-		NUMBER_IO_MODES
 	};
 
 
@@ -89,7 +88,6 @@ namespace io {
 	// Returns the arguments as a single string
 	std::string_view getAllArguments() noexcept;
 	IOMode getMode();
-	u32 getXboardVersion();
 
 	// Checks if there is any input available
 	bool hasInput();

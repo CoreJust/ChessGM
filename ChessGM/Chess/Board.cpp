@@ -17,14 +17,15 @@
 */
 
 #include "Board.h"
-#include <cstring>
+#include <array>
+#include <charconv>
+#include <utility>
 
 #include "Utils/ConsoleColor.h"
-#include "Utils/StringUtils.h"
+#include "Engine/Scores.h"
 
 Board::Board() noexcept
 	: m_material { 0, 0 },
-	m_score { Score(), Score() },
 	m_moveCount(1),
 	m_side(Color::WHITE) {
 	for (auto square : Square::iter()) {
@@ -46,7 +47,6 @@ Board::Board() noexcept
 Board::Board(Board&& other) noexcept
 	: m_states(std::move(other.m_states)),
 	m_material { other.m_material[0], other.m_material[1] },
-	m_score { other.m_score[0], other.m_score[1] },
 	m_moveCount(other.moveCount()),
 	m_side(other.side()) {
 	for (auto square : Square::iter()) {
@@ -67,10 +67,21 @@ void Board::operator=(Board&& other) noexcept {
 		return;
 	}
 
-	m_states.~vector();
+	for (auto square : Square::iter()) {
+		m_board[square] = other[square];
+	}
 
-	memcpy(this, &other, sizeof(Board));
-	memset(&other, 0, sizeof(Board));
+	for (auto piece : Piece::iter()) {
+		m_pieces[piece] = other.byPiece(piece);
+	}
+
+	for (auto color : Color::iter()) {
+		m_piecesByColor[color] = other.byColor(color);
+		m_material[color] = other.materialByColor(color);
+	}
+	m_states = std::move(other.m_states);
+	m_moveCount = other.moveCount();
+	m_side = other.side();
 }
 
 Board Board::makeInitialPosition() noexcept {
@@ -79,92 +90,131 @@ Board Board::makeInitialPosition() noexcept {
 }
 
 Board Board::fromFEN(std::string_view fen, bool& success) {
+	success = false;
 	Board result;
 
-	// Pieces
-	Square sq = Square::A8;
-	u32 i = 0;
-	for (; i < fen.size() && fen[i] != ' '; i++) {
-		char ch = fen[i];
-
-		if (str_utils::isDigit(ch)) {
-			sq = Square(sq + (ch - '0'));
-			continue;
-		} else if (ch == '/') {
-			sq = Square(File::A, Rank(sq.backward().getRank() - 1));
-			continue;
-		}
-
-		Piece piece = Piece::fromFENChar(ch);
-		if (piece == Piece::NONE) {
-			success = false;
+	constexpr std::string_view whitespace = " \t\r\n";
+	std::array<std::string_view, 6> fields {};
+	size_t fieldCount = 0;
+	size_t offset = 0;
+	while ((offset = fen.find_first_not_of(whitespace, offset)) != std::string_view::npos) {
+		if (fieldCount == fields.size()) {
 			return result;
 		}
-
-		result[sq] = piece;
-		result.byPiece(piece).set(sq);
-		result.byColor(piece.getColor()).set(sq);
-		result.materialByColor(piece.getColor()) += Material::materialOf(piece.getType());
-		result.scoreByColor(piece.getColor()) += scores::PST[piece][sq];
-		result.hash() ^= zobrist::PIECE[piece][sq];
-
-		sq = sq.forward();
+		const size_t end = fen.find_first_of(whitespace, offset);
+		fields[fieldCount++] = fen.substr(offset, end - offset);
+		if (end == std::string_view::npos) {
+			break;
+		}
+		offset = end;
+	}
+	if (fieldCount != 4 && fieldCount != fields.size()) {
+		return result;
 	}
 
-	if (++i >= fen.size()) {
-		success = false;
+	// Pieces
+	// REASON: Check rank and file bounds before constructing a square or writing to the board.
+	u32 rank = 7;
+	u32 file = 0;
+	for (const char ch : fields[0]) {
+		if (ch >= '1' && ch <= '8') {
+			file += u32(ch - '0');
+			if (file > 8) {
+				return result;
+			}
+			continue;
+		}
+		if (ch == '/') {
+			if (file != 8 || rank == 0) {
+				return result;
+			}
+			--rank;
+			file = 0;
+			continue;
+		}
+
+		const Piece piece = Piece::fromFENChar(ch);
+		if (piece == Piece::NONE || file >= 8) {
+			return result;
+		}
+		const Square square(File(file++), Rank(rank));
+		result[square] = piece;
+		result.byPiece(piece).set(square);
+		result.byColor(piece.getColor()).set(square);
+		result.materialByColor(piece.getColor()) += piece.getType().material();
+		result.hash() ^= zobrist::PIECE[piece][square];
+	}
+	if (rank != 0 || file != 8 || result.byPiece(Piece::KING_WHITE).popcnt() != 1
+		|| result.byPiece(Piece::KING_BLACK).popcnt() != 1) {
 		return result;
 	}
 
 	// Side to move
-	result.side() = Color::fromFENChar(fen[i++]);
-	result.hash() ^= zobrist::SIDE[result.side()];
-	if (i >= fen.size() - 1) {
+	if (fields[1] != "w" && fields[1] != "b") {
 		return result;
 	}
+	result.side() = Color::fromFENChar(fields[1].front());
+	result.hash() ^= zobrist::SIDE[result.side()];
 
 	// Castling rights
-	if (fen[++i] != '-') {
-		while (i < fen.size() && fen[i] != ' ') {
-			u8 castleMask = Castle::bitMaskFromFENChar(fen[i++]);
-			result.castleRight() |= castleMask;
+	if (fields[2] != "-") {
+		for (const char right : fields[2]) {
+			const u8 mask = Castle::bitMaskFromFENChar(right);
+			if (!mask || (result.castleRight() & mask)) {
+				return result;
+			}
+			const Color color = (right == 'K' || right == 'Q') ? Color::WHITE : Color::BLACK;
+			const Square rookHome = (right == 'K' || right == 'k') ? Square::H1 : Square::A1;
+			if (result[Square::makeRelativeSquare(color, Square::E1)] != Piece(color, PieceType::KING)
+				|| result[Square::makeRelativeSquare(color, rookHome)] != Piece(color, PieceType::ROOK)) {
+				return result;
+			}
+			result.castleRight() |= mask;
 		}
-	} else {
-		++i;
-	}
-
-	if (i >= fen.size() - 1) {
-		return result;
 	}
 
 	// En passant square
-	if (fen[++i] != '-') {
-		if (i >= fen.size() - 1) {
-			success = false;
+	if (fields[3] != "-") {
+		if (fields[3].size() != 2) {
 			return result;
 		}
-
-		result.ep() = Square::fromChars(fen[i], fen[i + 1]);
-		++i;
-	}
-
-	if (++i >= fen.size() - 1) {
-		return result;
+		const char epFile = fields[3][0];
+		const char epRank = fields[3][1];
+		const bool whiteToMove = result.side() == Color::WHITE;
+		if (!((epFile >= 'a' && epFile <= 'h') || (epFile >= 'A' && epFile <= 'H'))
+			|| epRank != (whiteToMove ? '6' : '3')) {
+			return result;
+		}
+		const Square target = Square::fromChars(epFile, epRank);
+		const Square pawn = whiteToMove ? target.backward(8) : target.forward(8);
+		if (result[target] != Piece::NONE
+			|| result[pawn] != Piece(result.side().getOpposite(), PieceType::PAWN)) {
+			return result;
+		}
+		result.ep() = target;
 	}
 
 	// Fifty rule
-	result.fiftyRule() = str_utils::fromString<u8>(fen, ++i);
-
-	if (++i >= fen.size()) {
-		return result;
+	u32 halfmoveClock = 0;
+	u64 fullmoveNumber = 1;
+	if (fieldCount == fields.size()) {
+		const auto parseCounter = [](std::string_view field, auto& value) {
+			const char* end = field.data() + field.size();
+			const auto [ptr, error] = std::from_chars(field.data(), end, value);
+			return error == std::errc() && ptr == end;
+		};
+		if (!parseCounter(fields[4], halfmoveClock) || !parseCounter(fields[5], fullmoveNumber)
+			|| fullmoveNumber > UINT64_MAX / 2 + 1) {
+			return result;
+		}
 	}
+	result.fiftyRule() = u8(halfmoveClock > UINT8_MAX ? UINT8_MAX : halfmoveClock);
 
 	// Move count
-	u32 fenMoveCount = str_utils::fromString<u32>(fen, i);
-	result.moveCount() = (fenMoveCount ? (2 * (fenMoveCount - 1)) : 0) + result.side().getOpposite();
+	result.moveCount() = (fullmoveNumber ? 2 * (fullmoveNumber - 1) : 0) + result.side().getOpposite();
 
 	// Internal intitializing
-	result.initInternalState();
+	result.updateInternalState();
 
 	success = true;
 	return result;
@@ -274,6 +324,9 @@ Move Board::makeMoveFromString(std::string_view str) const noexcept {
 			}
 			else if (m.getMoveType() == MoveType::PROMOTION) {
 				const PieceType promoted = str.size() > 4 ? Piece::fromFENChar(str[4]).getType() : PieceType::KNIGHT;
+				if (str.size() > 5 || promoted < PieceType::KNIGHT || promoted > PieceType::QUEEN) {
+					return Move::makeNullMove();
+				}
 				return Move(from, to, MoveType::PROMOTION, promoted);
 			}
 
@@ -284,16 +337,61 @@ Move Board::makeMoveFromString(std::string_view str) const noexcept {
 	return Move::makeNullMove();
 }
 
-bool Board::isLegal(const Move m) const noexcept {
+// Used before move generation for an ordinary hash move outside check.
+bool Board::isPseudoLegalSimpleMove(Move move) const noexcept {
+	const Square from = move.getFrom();
+	const Square to = move.getTo();
+	if (from == to || move != Move(from, to) || isInCheck()) {
+		return false;
+	}
+
+	const Piece piece = m_board[from];
+	const Piece target = m_board[to];
+	if (piece == Piece::NONE || piece.getColor() != m_side
+		|| (target != Piece::NONE && target.getColor() == m_side)) {
+		return false;
+	}
+	if (piece.getType() != PieceType::PAWN) {
+		return computeAttacksOf(piece, from, allPieces()).test(to);
+	}
+
+	const Rank rank = Rank::makeRelativeRank(m_side, from.getRank());
+	if (rank >= Rank::R7) {
+		return false;
+	}
+	if (target != Piece::NONE) {
+		return BitBoard::pawnAttacks(m_side, from).test(to);
+	}
+	const Direction up = Direction::makeRelativeDirection(m_side, Direction::UP);
+	const Square next = from.shift(up);
+	return to == next || (rank == Rank::R2 && m_board[next] == Piece::NONE && to == next.shift(up));
+}
+
+bool Board::canGenerateCastle(Color side, Castle castle, BitBoard occupied) const noexcept {
+	return Castle::hasCastleRight(state().castleRight, castle, side)
+		&& (BitBoard::castlingInternalSquares(side, castle) & occupied) == 0;
+}
+
+bool Board::isPseudoLegalCastle(Move move) const noexcept {
+	const Square to = move.getTo();
+	const File file = to.getFile();
+	const Rank home = Rank::makeRelativeRank(m_side, Rank::R1);
+	if (isInCheck() || to.getRank() != home || (file != File::C && file != File::G)
+		|| move != Move(Square(File::E, home), to, MoveType::CASTLE) || move.getFrom() != king(m_side)) {
+		return false;
+	}
+	const Castle castle = file == File::G ? Castle::KING_CASTLE : Castle::QUEEN_CASTLE;
+	return canGenerateCastle(m_side, castle, allPieces());
+}
+
+bool Board::isLegalKingOrSpecialPawnMove(const Move m) const noexcept {
 	const Square from = m.getFrom();
 	const Square to = m.getTo();
 
 	switch (m.getMoveType()) {
-	case MoveType::SIMPLE: {
-		if (m_board[from].getType() == PieceType::KING) { // For king, the move is illegal if the destination is under attack
-			return computeAttackersOf(m_side.getOpposite(), to, allPieces().b_xor(BitBoard::fromSquare(from))) == 0;
-		}
-	} [[fallthrough]];
+	case MoveType::SIMPLE:
+		// The king's destination must be safe after it leaves the source square.
+		return computeAttackersOf(m_side.getOpposite(), to, allPieces().b_xor(BitBoard::fromSquare(from))) == 0;
 	case MoveType::PROMOTION: {
 	// For other pieces, the move is illegal if it puts own king under attack
 		return checkBlockers(m_side).test(from) == 0
@@ -357,7 +455,7 @@ void Board::makeMove(const Move m) noexcept {
 			st.fiftyRule = 0;
 		} else if (piece == Piece(Side, PieceType::PAWN)) {
 			st.fiftyRule = 0;
-			if (Square::distance(from, to) == 2) { // Double pawn push
+			if (i32(to) - i32(from) == (Side == Color::WHITE ? 16 : -16)) { // Double pawn push
 				st.ep = Side == Color::WHITE
 					? from.forward(8)
 					: from.backward(8);
@@ -435,14 +533,14 @@ void Board::makeMove(const Move m) noexcept {
 	}
 }
 
-void Board::unmakeMove(const Move m) noexcept {
+void Board::unmakeCastleOrSpecialPawnMove(const Move m) noexcept {
 	return m_side == Color::BLACK
-		? unmakeMove<Color::WHITE>(m)
-		: unmakeMove<Color::BLACK>(m);
+		? unmakeCastleOrSpecialPawnMove<Color::WHITE>(m)
+		: unmakeCastleOrSpecialPawnMove<Color::BLACK>(m);
 }
 
 template<Color::Value Side>
-void Board::unmakeMove(const Move m) noexcept  {
+void Board::unmakeCastleOrSpecialPawnMove(const Move m) noexcept {
 	assert(m_states.size());
 
 	const Piece captured = state().captured;
@@ -453,11 +551,7 @@ void Board::unmakeMove(const Move m) noexcept  {
 
 	const Square from = m.getFrom();
 	const Square to = m.getTo();
-	const MoveType mt = m.getMoveType();
-	const Piece piece = m_board[to];
-
-	switch (mt) {
-		case MoveType::SIMPLE: unmovePieceWithCapture<Side>(piece, captured, from, to); break;
+	switch (m.getMoveType()) {
 		case MoveType::PROMOTION: {
 			Piece promoted = Piece(Side, m.getPromotedPiece());
 			if (captured) {
@@ -500,6 +594,8 @@ void Board::generateMoves(MoveList& moves) const noexcept {
 // Instantiation (removed to the cpp file to boost compilation)
 template void Board::generateMoves<movegen::ALL_MOVES>(MoveList& moves) const noexcept;
 template void Board::generateMoves<movegen::CAPTURES>(MoveList& moves) const noexcept;
+template void Board::generateMoves<movegen::TACTICAL>(MoveList& moves) const noexcept;
+template void Board::generateMoves<movegen::QUIETS>(MoveList& moves) const noexcept;
 template void Board::generateMoves<movegen::CHECK_EVASIONS>(MoveList& moves) const noexcept;
 template void Board::generateMoves<movegen::QUIET_CHECKS>(MoveList& moves) const noexcept;
 
@@ -527,12 +623,12 @@ void Board::generateMoves(MoveList& moves) const noexcept {
 	const Square opponentKingSq = king(OpponentSide);
 
 	const BitBoard trg =
-		Mode == movegen::CAPTURES
+		Mode == movegen::CAPTURES || Mode == movegen::TACTICAL
 			? enemyPieces // For captures mode, we look only for moves where the to square has an enemy piece on it
 		: Mode == movegen::CHECK_EVASIONS
 			? BitBoard::betweenBits(kingSq, checkGivers().lsb()) // For check evasions we look only for moves that block the check
-		: Mode == movegen::QUIET_CHECKS
-			? allPieces.b_not() // In quiet checks we consider all targets but pieces
+		: Mode == movegen::QUIET_CHECKS || Mode == movegen::QUIETS
+			? emptySquares
 			: friendlyPieces.b_not(); // All the suitable targets in all moves mode
 
 
@@ -566,7 +662,7 @@ void Board::generateMoves(MoveList& moves) const noexcept {
 	const BitBoard nonPromotablePawns = bb.b_xor(promotablePawns);
 
 	// Pawn promotions
-	if (Mode != movegen::QUIET_CHECKS && promotablePawns) {
+	if (Mode != movegen::QUIET_CHECKS && Mode != movegen::QUIETS && promotablePawns) {
 		BitBoard upPromotions = promotablePawns.shift(Up).b_and(emptySquares);
 		BitBoard upLeftPromotions = promotablePawns.shift(UpLeft).b_and(enemyPieces);
 		BitBoard upRightPromotions = promotablePawns.shift(UpRight).b_and(enemyPieces);
@@ -605,7 +701,7 @@ void Board::generateMoves(MoveList& moves) const noexcept {
 	}
 
 	// Pawn captures
-	if (Mode != movegen::QUIET_CHECKS && nonPromotablePawns) {
+	if (Mode != movegen::QUIET_CHECKS && Mode != movegen::QUIETS && nonPromotablePawns) {
 		BitBoard upLeftCaptures = nonPromotablePawns.shift(UpLeft).b_and(enemyPieces);
 		BitBoard upRightCaptures = nonPromotablePawns.shift(UpRight).b_and(enemyPieces);
 
@@ -627,7 +723,7 @@ void Board::generateMoves(MoveList& moves) const noexcept {
 	}
 
 	// Quiet pawn moves
-	if constexpr (Mode != movegen::CAPTURES) {
+	if constexpr (Mode != movegen::CAPTURES && Mode != movegen::TACTICAL) {
 		BitBoard singlePawnPush = nonPromotablePawns.shift(Up).b_and(emptySquares);
 		BitBoard doublePawnPush = singlePawnPush.b_and(Rank3BB).shift(Up).b_and(emptySquares);
 
@@ -659,14 +755,12 @@ void Board::generateMoves(MoveList& moves) const noexcept {
 	generatePieceMoves<Side, Mode, PieceType::QUEEN>(moves, allPieces, trg);
 
 	// Castlings
-	if constexpr (Mode == movegen::ALL_MOVES) {
-		if (Castle::hasCastleRight(state().castleRight, Castle::KING_CASTLE, Side)
-			&& (BitBoard::castlingInternalSquares(Side, Castle::KING_CASTLE) & allPieces) == 0) {
+	if constexpr (Mode == movegen::ALL_MOVES || Mode == movegen::QUIETS) {
+		if (canGenerateCastle(Side, Castle::KING_CASTLE, allPieces)) {
 			moves.emplace<MoveType::CASTLE>(kingSq, Square(File::G, Rank::makeRelativeRank(Side, Rank::R1)));
 		}
 
-		if (Castle::hasCastleRight(state().castleRight, Castle::QUEEN_CASTLE, Side)
-			&& (BitBoard::castlingInternalSquares(Side, Castle::QUEEN_CASTLE) & allPieces) == 0) {
+		if (canGenerateCastle(Side, Castle::QUEEN_CASTLE, allPieces)) {
 			moves.emplace<MoveType::CASTLE>(kingSq, Square(File::C, Rank::makeRelativeRank(Side, Rank::R1)));
 		}
 	}

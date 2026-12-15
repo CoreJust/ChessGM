@@ -58,14 +58,6 @@ private:
 	u64 m_value;
 
 public:
-	// [square][direction]
-	// Contains all the bits from the square in the direction
-	static u64 s_directionBits[Square::VALUES_COUNT][Direction::VALUES_COUNT];
-
-	// [file]
-	// Contains all the bits of the files adjacent to the given
-	static u64 s_adjacentFiles[File::VALUES_COUNT];
-
 	// [square][square]
 	// Contains the bits between 2 squares if they are on the same line, otherwise 0
 	static u64 s_betweenBits[Square::VALUES_COUNT][Square::VALUES_COUNT];
@@ -73,14 +65,6 @@ public:
 	// [square][square]
 	// Contains the bits between on the line that is formed by the squares (if there is)
 	static u64 s_alignedBits[Square::VALUES_COUNT][Square::VALUES_COUNT];
-
-	// [side][square]
-	// Contains the bits ahead of the square on the same file and the two adjacent files
-	static u64 s_threeFilesForward[Color::VALUES_COUNT][Square::VALUES_COUNT];
-
-	// [side][square]
-	// Contains the bits of the adjacent files ahead of the square
-	static u64 s_adjacentFilesForward[Color::VALUES_COUNT][Square::VALUES_COUNT];
 
 	// [pawn color][square]
 	// Contains a bitboard of pawn attacks from the given square
@@ -135,10 +119,6 @@ public:
 		return BitBoard(1ull << square);
 	}
 
-	CM_PURE static constexpr BitBoard fromColor(const Color color) noexcept {
-		return BitBoard(0xAA55AA55AA55AA55 << color);
-	}
-
 	template<size_t Size>
 	CM_PURE consteval static BitBoard fromSquares(const Square(&squares)[Size]) noexcept {
 		BitBoard result = BitBoard::EMPTY;
@@ -160,40 +140,16 @@ public:
 		return m_value & (1ull << pos);
 	}
 
-	CM_PURE constexpr bool test(const File file, const Rank rank) const noexcept {
-		high_assert(file < 8 && rank < 8);
-
-		return m_value & ((1ull << file) << (rank << 3));
-	}
-
 	INLINE constexpr void set(const Square pos) noexcept {
 		high_assert(pos < 64);
 
 		m_value |= (1ull << pos);
 	}
 
-	INLINE constexpr void set(const File file, const Rank rank) noexcept {
-		high_assert(file < 8 && rank < 8);
-
-		m_value |= ((1ull << file) << (rank << 3));
-	}
-
 	INLINE constexpr void clear(const Square pos) noexcept {
 		high_assert(pos < 64);
 
 		m_value &= ~(1ull << pos);
-	}
-
-	INLINE constexpr void clear(const File file, const Rank rank) noexcept {
-		high_assert(file < 8 && rank < 8);
-
-		m_value &= ~((1ull << file) << (rank << 3));
-	}
-
-	INLINE constexpr void swap(const Square sq) noexcept {
-		high_assert(sq < 64);
-
-		m_value ^= (1ull << sq);
 	}
 
 	INLINE constexpr void move(const Square from, const Square to) noexcept {
@@ -239,24 +195,6 @@ public:
 			return Square(result);
 		} else {
 			return Square(bit_utils::leastSignificantBit(m_value));
-		}
-	}
-
-	// Returns the index of the most significant bit
-	CM_PURE constexpr Square msb() const noexcept {
-		high_assert(m_value != 0);
-
-		if (std::is_constant_evaluated()) {
-			u8 result = 0;
-			u64 value = m_value;
-			while (value & ~1ull) {
-				value >>= 1;
-				result++;
-			}
-
-			return Square(result);
-		} else {
-			return Square(bit_utils::mostSignificantBit(m_value));
 		}
 	}
 
@@ -307,43 +245,10 @@ public:
 	
 	// Getters
 
-	template<Direction::Value Dir>
-	CM_PURE static BitBoard directionBits(const Square sq) noexcept {
-		high_assert(sq < 64);
-
-		return s_directionBits[sq][Dir];
-	}
-
-	CM_PURE static BitBoard alignedBits(const Square a, const Square b) noexcept {
-		high_assert(a < 64 && b < 64);
-
-		return s_alignedBits[a][b];
-	}
-
 	CM_PURE static BitBoard betweenBits(const Square a, const Square b) noexcept {
 		high_assert(a < 64 && b < 64);
 
 		return s_betweenBits[a][b];
-	}
-
-	CM_PURE static BitBoard adjacentFiles(const File file) noexcept {
-		high_assert(file < 8);
-
-		return s_adjacentFiles[file];
-	}
-
-	template<Color::Value Side>
-	CM_PURE static BitBoard threeFilesForward(const Square sq) noexcept {
-		high_assert(sq < 64);
-
-		return s_threeFilesForward[Side][sq];
-	}
-
-	template<Color::Value Side>
-	CM_PURE static BitBoard adjacentFilesForward(const Square sq) noexcept {
-		high_assert(sq < 64);
-
-		return s_adjacentFilesForward[Side][sq];
 	}
 
 	CM_PURE static BitBoard castlingInternalSquares(const Color color, const Castle castle) noexcept {
@@ -360,11 +265,6 @@ public:
 		} else { // Black
 			return shift(Direction::DOWNLEFT) | shift(Direction::DOWNRIGHT);
 		}
-	}
-
-	// The squares: one to the left and one to the right
-	CM_PURE constexpr BitBoard neighbouringSquares() const noexcept {
-		return shift(Direction::LEFT) | shift(Direction::RIGHT);
 	}
 
 	CM_PURE static BitBoard pawnAttacks(const Color color, const Square sq) noexcept {
@@ -389,51 +289,6 @@ public:
 		}
 	}
 
-	CM_PURE static BitBoard bishopAttackedSquares(const BitBoard blockers, const BitBoard friendlyPieces, const Square pos) noexcept {
-		BitBoard rays = s_directionBits[pos][Direction::UPRIGHT];
-		if (rays & blockers) rays ^= s_directionBits[rays.b_and(blockers).lsb()][Direction::UPRIGHT];
-
-		BitBoard squares_attacked = rays;
-
-		rays = s_directionBits[pos][Direction::UPLEFT];
-		if (rays & blockers) rays ^= s_directionBits[rays.b_and(blockers).lsb()][Direction::UPLEFT];
-		squares_attacked |= rays;
-
-		rays = s_directionBits[pos][Direction::DOWNRIGHT];
-		if (rays & blockers) rays ^= s_directionBits[rays.b_and(blockers).msb()][Direction::DOWNRIGHT];
-		squares_attacked |= rays;
-
-		rays = s_directionBits[pos][Direction::DOWNLEFT];
-		if (rays & blockers) rays ^= s_directionBits[rays.b_and(blockers).msb()][Direction::DOWNLEFT];
-
-		return (rays | squares_attacked) & ~friendlyPieces;
-	}
-
-	CM_PURE static BitBoard rookAttackedSquares(const BitBoard blockers, const BitBoard friendlyPieces, const Square pos) noexcept {
-		BitBoard rays = s_directionBits[pos][Direction::UP];
-		if (rays & blockers) rays ^= s_directionBits[rays.b_and(blockers).lsb()][Direction::UP];
-
-		BitBoard squares_attacked = rays;
-
-		rays = s_directionBits[pos][Direction::RIGHT];
-		if (rays & blockers) rays ^= s_directionBits[rays.b_and(blockers).lsb()][Direction::RIGHT];
-		squares_attacked |= rays;
-
-		rays = s_directionBits[pos][Direction::LEFT];
-		if (rays & blockers) rays ^= s_directionBits[rays.b_and(blockers).msb()][Direction::LEFT];
-		squares_attacked |= rays;
-
-		rays = s_directionBits[pos][Direction::DOWN];
-		if (rays & blockers) rays ^= s_directionBits[rays.b_and(blockers).msb()][Direction::DOWN];
-
-		return (rays | squares_attacked) & ~friendlyPieces;
-	}
-
-	CM_PURE static BitBoard queenAttackedSquares(const BitBoard blockers, const BitBoard friendlyPieces, const Square pos) noexcept {
-		return bishopAttackedSquares(blockers, friendlyPieces, pos) | rookAttackedSquares(blockers, friendlyPieces, pos);
-	}
-
-public:
 	// Operators
 	CM_PURE constexpr operator u64() const noexcept {
 		return m_value;

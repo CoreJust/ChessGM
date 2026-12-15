@@ -17,69 +17,15 @@
 */
 
 #pragma once
-#include "Chess/Score.h"
 #include "Chess/Defs.h"
 
-/*
-*	Scores(.h/.cpp) contains the weights for the evaluation function.
-*/
-
 namespace scores {
-	// Scores
-	extern Score PAWN_ISLANDS[5];
-	extern Score DEFENDED_PAWN[Rank::VALUES_COUNT];
-	extern Score ISOLATED_PAWN;
-	extern Score BACKWARD_PAWN;
-	extern Score DOUBLE_PAWN;
-	extern Score PAWN_DISTORTION;
-
-	extern Score PASSED_PAWN[Rank::VALUES_COUNT];
-	extern Score ROOK_BEHIND_PASSED_PAWN;
-	extern Score MINOR_PASSED_BLOCKED;
-
-	extern Score NO_PAWNS;
-
-	extern Score OUTPOST;
-
-	extern Score KNIGHT_REACHABLE_OUTPOST;
-	extern Score KNIGHT_MOBILITY[9];
-
-	extern Score BISHOP_MOBILITY[14];
-	extern Score BISHOP_PAIR;
-
-	extern Score ROOK_MOBILITY[15];
-	extern Score ROOK_ON_OPEN_FILE;
-	extern Score ROOK_ON_SEMIOPEN_FILE;
-
-	extern Score QUEEN_MOBILITY[28];
-
-	extern const Score KING_SHELTER_NEAR;
-	extern const Score KING_SHELTER_FAR;
-
-	extern Value SQUARE_RULE_PASSED;
-	extern Value KING_PASSED_TROPISM;
-	extern Value KING_PAWN_TROPISM;
-
-	extern Value KING_PUSH_TO_CORNER[Square::VALUES_COUNT];
-
-	extern Score PIECE_VALUE[PieceType::VALUES_COUNT]; // Pieces' cost
-	extern Score PST[Piece::VALUES_COUNT][Square::VALUES_COUNT]; // Piece-square tables
-
-	extern Value SIMPLIFIED_PIECE_VALUES[Piece::VALUES_COUNT]; // Simplified always positive piece values for SEE
-
-	extern Score TEMPO_SCORE;
-
-	// TODO: implement
-	// Intended to be used for loading/storing the weights
-	class Weights final {
-
+	// Exchange values indexed by Piece, with black and white adjacent.
+	inline constexpr Value SIMPLIFIED_PIECE_VALUES[Piece::VALUES_COUNT] = {
+		0, 0, 115, 115, 340, 340, 370, 370, 600, 600, 1100, 1100, 0, 0
 	};
-
-	void initScores();
 }
 
-// These are some common things that are convenient to put in Scores.h, although they
-// do not logically belong here
 namespace engine {
 	// Some common constants
 	constexpr Depth MAX_DEPTH = 99;

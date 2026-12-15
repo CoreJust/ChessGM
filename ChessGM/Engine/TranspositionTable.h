@@ -65,10 +65,10 @@ namespace engine {
 
 	// ChessGM uses several entries for the same hash with different replacement policies.
 	struct TableEntryCluster final {
-		// Main entry is replaced only with entries with bigger depth
+		// Main entry prefers deeper results and can be replaced when it ages
 		TableEntry mainEntry;
 
-		// Auxiliary entry is replaced always
+		// A collision that leaves the main entry intact replaces this slot
 		TableEntry auxEntry;
 	};
 
@@ -184,7 +184,7 @@ namespace engine {
 			return &snapshot;
 		}
 
-		// Naive Always-Replace strategy
+		// The two slots have different replacement policies.
 		INLINE static void tryRecord(
 			const EntryType type,
 			const Hash hash,
@@ -214,6 +214,10 @@ namespace engine {
 			}
 			const TableEntry& mainEntry = stripe ? snapshot : entry->mainEntry;
 
+			if (isMateValue(value)) {
+				value = Value(value + (value > 0 ? ply : -ply));
+			}
+
 			// Checking if the old main entry must be replaced
 			if (
 				mainEntry.type == 0 // If type is 0 then it is a never-used empty entry
@@ -223,14 +227,6 @@ namespace engine {
 					&& (type & PV) >= (mainEntry.type & PV)			// and it is not a Non-PV node while the written one is PV
 					&& (type & ENTRY_BOUND_MASK) <= mainEntry.getBoundType())	// and its bound type is better, than we overwrite the entry
 			) {
-				if (isMateValue(value)) { // Fixing the mate values
-					if (value > MATE - 2 * MAX_DEPTH) {
-						value += ply;
-					} else {
-						value -= ply;
-					}
-				}
-
 				writeEntry(entry->mainEntry, TableEntry { .hash = hash, .move = move, .value = value, .age = age, .depth = depth, .type = type }, stripe);
 			} else if (mainEntry.hash != hash) { // Otherwise, check if the auxiliary entry must be replaced
 				writeEntry(entry->auxEntry, TableEntry { .hash = hash, .move = move, .value = value, .age = age, .depth = depth, .type = type }, stripe);

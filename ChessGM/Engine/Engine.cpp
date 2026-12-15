@@ -17,11 +17,12 @@
 */
 
 #include "Engine.h"
+#include <utility>
 #include "Search.h"
 
 namespace engine {
 	Board g_board;
-	std::vector<Move> g_moveHistory; 
+	std::vector<Move> g_moveHistory;
 	std::string g_errorMessage;
 
 	struct QuitCommand {};
@@ -77,21 +78,23 @@ namespace engine {
 
 	bool setPosition(std::string_view fen) {
 		bool success;
-		g_board = Board::fromFEN(fen, success);
-		g_moveHistory.clear();
-
+		Board position = Board::fromFEN(fen, success);
 		if (!success) {
 			g_errorMessage = fen;
 			return false;
 		}
 
+		g_board = std::move(position);
+		g_moveHistory.clear();
 		return true;
 	}
 
 	bool newGame(std::string_view fen) {
-		const bool success = setPosition(fen);
+		if (!setPosition(fen)) {
+			return false;
+		}
 		initSearch();
-		return success;
+		return true;
 	}
 
 	bool makeMove(std::string_view move) {

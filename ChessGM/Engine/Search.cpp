@@ -32,6 +32,7 @@
 #include "Engine.h"
 #include "MovePicker.h"
 #include "Syzygy.h"
+#include "Scores.h"
 #include "TranspositionTable.h"
 
 namespace engine {
@@ -45,17 +46,17 @@ namespace engine {
 	constexpr Depth NULLMOVE_DEPTH_REDUCTION_BASE = 3;
 	constexpr Depth MIN_NULLMOVE_VERIFICATION_DEPTH = 5;
 	constexpr Depth NULLMOVE_FULL_VERIFICATION_DEPTH = 8;
-	constexpr Value NULLMOVE_VERIFICATION_MARGIN = 200;
+	constexpr Value NULLMOVE_VERIFICATION_MARGIN = 130;
 	constexpr Depth MIN_LMR_DEPTH = 3;
 	constexpr Depth MAX_LOW_DEPTH_SEE_PRUNING_DEPTH = 4;
 	constexpr Depth MIN_PROBCUT_DEPTH = 6;
 	constexpr Depth PROBCUT_DEPTH_REDUCTION = 4;
-	constexpr Value PROBCUT_MARGIN = 200;
+	constexpr Value PROBCUT_MARGIN = 130;
 	constexpr u8 PROBCUT_MAX_CAPTURES = 3;
 
 	constexpr Depth NULLMOVE_HIGH_DEPTH_DENOMINATOR = 5;
-	constexpr Value NULLMOVE_BETA_DIFFERENCE_DENOMINATOR = 300;
-	constexpr Value LMR_MAX_HISTORY_SUCCESS_RATE = 75;
+	constexpr Value NULLMOVE_BETA_DIFFERENCE_DENOMINATOR = 195;
+	constexpr Value LMR_MAX_HISTORY_SUCCESS_RATE = 68;
 	constexpr u8 LMR_MIN_QUIETS_COUNT = 2;
 	constexpr i32 QUIET_HISTORY_BONUS_SCALE = 64;
 	constexpr i32 MAX_QUIET_HISTORY_BONUS = 1024;
@@ -67,7 +68,7 @@ namespace engine {
 	static const auto s_lmrReductions = [] {
 		std::array<std::array<u8, 256>, MAX_DEPTH + 1> reductions {};
 		for (Depth depth = MIN_LMR_DEPTH; depth <= MAX_DEPTH; ++depth) {
-			const double depthScale = log(double(depth)) / 3.0;
+			const double depthScale = log(double(depth)) / 3.3;
 			for (size_t count = LMR_MIN_QUIETS_COUNT + 1; count < reductions[depth].size(); ++count) {
 				reductions[depth][count] = u8(0.75 + depthScale * log(double(count)));
 			}
@@ -101,6 +102,10 @@ namespace engine {
 
 	static NodesCount reportedNodes() {
 		return s_parallelSearch ? s_parallelNodes.load(std::memory_order_relaxed) : g_nodesCount;
+	}
+
+	static NodesCount nodesPerSecond(NodesCount nodes, time_t milliseconds) {
+		return milliseconds > 0 ? nodes * 1000 / NodesCount(milliseconds) : 0;
 	}
 
 	static void publishTimedNodes() {
@@ -160,18 +165,20 @@ namespace engine {
 		MoveList& moves = g_moveLists[depth];
 
 		board.generateMoves(moves);
+		if (depth <= 1) {
+			for (const Move move : moves) {
+				result += board.isLegal(move);
+			}
+			return result;
+		}
+
 		for (Move m : moves) {
 			if (!board.isLegal(m)) {
 				continue;
 			}
 
 			board.makeMove(m);
-			if (depth <= 1) {
-				result++;
-			} else {
-				result += perft(board, depth - 1);
-			}
-
+			result += perft(board, depth - 1);
 			board.unmakeMove(m);
 		}
 
@@ -206,7 +213,7 @@ namespace engine {
 
 	static Value drawScore(const Board& board, Depth ply) {
 		// Checkmate takes priority if the last reversible move reached the draw clock.
-		return s_tablebaseStats && board.isInCheck() && !hasLegalMove(board) ? -MATE + ply : 0;
+		return board.isInCheck() && !hasLegalMove(board) ? -MATE + ply : 0;
 	}
 
 	struct TablebaseBounds {
@@ -311,10 +318,13 @@ namespace engine {
 					publishTimedNodes();
 				}
 				if (io::getMode() == io::IOMode::UCI) {
+					const NodesCount nodes = reportedNodes();
+					const time_t milliseconds = g_limits.elapsedMilliseconds();
+					io::g_out << "info nps " << nodesPerSecond(nodes, milliseconds) << std::endl;
 					io::g_out
 						<< "info depth " << g_rootDepth
-						<< " nodes " << reportedNodes()
-						<< " time " << g_limits.elapsedMilliseconds();
+						<< " nodes " << nodes
+						<< " time " << milliseconds;
 
 					if (isMateValue(result)) {
 						io::g_out << " score mate " << (result < 0 ? -gettingMatedIn(result) : givingMateIn(result));
@@ -356,9 +366,12 @@ namespace engine {
 		const u32 threads = options::g_threads;
 		s_tablebaseStats = tablebaseStats;
 		g_mustStop = false;
-		TranspositionTable::setRootAge(board.moveCount());
+		TranspositionTable::setRootAge(u16(board.moveCount()));
 		if (threads == 1) {
 			const SearchResult result = iterativeSearch(board, 0);
+			if (io::getMode() == io::IOMode::UCI) {
+				io::g_out << "info nps " << nodesPerSecond(g_nodesCount, g_limits.elapsedMilliseconds()) << std::endl;
+			}
 			s_tablebaseStats = nullptr;
 			return result;
 		}
@@ -432,8 +445,10 @@ namespace engine {
 			}
 		}
 		if (io::getMode() == io::IOMode::UCI) {
+			const time_t milliseconds = g_limits.elapsedMilliseconds();
+			io::g_out << "info nps " << nodesPerSecond(nodes, milliseconds) << std::endl;
 			io::g_out << "info nodes " << nodes
-				<< " time " << g_limits.elapsedMilliseconds() << std::endl;
+				<< " time " << milliseconds << std::endl;
 		}
 		return result;
 	}
@@ -526,12 +541,12 @@ namespace engine {
 
 		const bool isInCheck = board.isInCheck();
 		if (NT != NodeType::PV && !isInCheck) {
-			const static Value FUTILITY_MARGIN[] = { 0, 50, 200, 400, 700 };
+			const static Value FUTILITY_MARGIN[] = { 0, 33, 130, 260, 455 };
 
 			Value staticEval = eval(board);
 
 
-			///  FUTILITY PRUNING  ///
+			///  RAZORING AND REVERSE FUTILITY PRUNING  ///
 
 			if (depth <= 4) {
 				const Value margin = FUTILITY_MARGIN[depth];
@@ -555,8 +570,8 @@ namespace engine {
 					|| board.byPiece(Piece(side, PieceType::QUEEN)) != BitBoard::EMPTY
 					|| board.byPiece(Piece(side, PieceType::KNIGHT))
 						.b_or(board.byPiece(Piece(side, PieceType::BISHOP))).popcnt() > 1)) {
-				Depth R = NULLMOVE_DEPTH_REDUCTION_BASE 
-					+ (depth - MIN_NULLMOVE_DEPTH) / NULLMOVE_HIGH_DEPTH_DENOMINATOR 
+				Depth R = NULLMOVE_DEPTH_REDUCTION_BASE
+					+ (depth - MIN_NULLMOVE_DEPTH) / NULLMOVE_HIGH_DEPTH_DENOMINATOR
 					+ std::max((staticEval - beta) / NULLMOVE_BETA_DIFFERENCE_DENOMINATOR, 0);
 
 				if (R < 0) {
@@ -660,17 +675,83 @@ namespace engine {
 		SearchStack* ss = &g_searchStacks[ply];
 		ss[2].firstKiller = ss[2].secondKiller = Move::makeNullMove();
 
+		enum class MovePhase : u8 { TableMove, Tactical, Killers, Quiet, LosingCaptures, All };
+		const bool tryTableMove = NT == NodeType::NON_PV && !isInCheck && !tableMove.isNullMove()
+			&& board.isPseudoLegalSimpleMove(tableMove);
+		MovePhase phase = MovePhase::All;
+		Move triedKillers[2] {};
+		u16 losingCaptures[MoveList::MAX_MOVES];
+		u32 losingCaptureCount = 0;
 		MoveList& moves = g_moveLists[ply];
-		board.generateMoves(moves);
+		if (tryTableMove) {
+			phase = MovePhase::TableMove;
+			moves.clear();
+			moves.push(tableMove);
+		} else if (!isInCheck && (tableMove.isNullMove() || !board.isQuiet(tableMove))) {
+			phase = MovePhase::Tactical;
+			board.generateMoves<movegen::TACTICAL>(moves);
+		} else {
+			board.generateMoves(moves);
+		}
 
 		auto* continuation = ply > 0 && board.movesFromNull() > 0 && !isInCheck
 			? &MovePicker::continuationHistory(board[ss->previousTo].getType(), ss->previousTo)
 			: nullptr;
 		MovePicker picker(board, moves, ply, tableMove, ss, continuation);
-		while (picker.hasMore()) {
-			const Move m = picker.pick();
-			if (!board.isLegal(m)) {
+		while (true) {
+			if (!picker.hasMore()) {
+				if (phase == MovePhase::TableMove) {
+					phase = MovePhase::Tactical;
+					board.generateMoves<movegen::TACTICAL>(moves);
+				} else if (phase == MovePhase::Tactical) {
+					phase = MovePhase::Killers;
+					moves.clear();
+					if constexpr (NT == NodeType::NON_PV) {
+						const Move killers[] = { ss->firstKiller, ss->secondKiller };
+						for (u32 i = 0; i < std::size(killers); ++i) {
+							const Move killer = killers[i];
+							if (killer.isNullMove() || killer == tableMove || killer == triedKillers[0]) {
+								continue;
+							}
+							const bool valid = killer.getMoveType() == MoveType::CASTLE
+								? board.isPseudoLegalCastle(killer)
+								: board.isQuiet(killer) && board.isPseudoLegalSimpleMove(killer);
+							if (valid) {
+								triedKillers[i] = killer;
+								moves.push(killer);
+							}
+						}
+					}
+				} else if (phase == MovePhase::Killers) {
+					phase = MovePhase::Quiet;
+					board.generateMoves<movegen::QUIETS>(moves);
+				} else if (phase == MovePhase::Quiet && losingCaptureCount) {
+					phase = MovePhase::LosingCaptures;
+					moves.clear();
+					for (u32 i = 0; i < losingCaptureCount; ++i) {
+						moves.push(Move::fromData(losingCaptures[i]));
+					}
+				} else {
+					break;
+				}
+				picker = MovePicker(board, moves, ply, tableMove, ss, continuation);
 				continue;
+			}
+			const Move m = picker.pick();
+			if ((tryTableMove && phase != MovePhase::TableMove && m == tableMove)
+				|| (phase == MovePhase::Quiet && (m == triedKillers[0] || m == triedKillers[1]))
+				|| !board.isLegal(m)) {
+				continue;
+			}
+			bool nonnegativeSee = false;
+			if (NT == NodeType::NON_PV && phase == MovePhase::Tactical && m != tableMove
+				&& m.getMoveType() == MoveType::SIMPLE
+				&& scores::SIMPLIFIED_PIECE_VALUES[board[m.getFrom()]] > scores::SIMPLIFIED_PIECE_VALUES[board[m.getTo()]]) {
+				nonnegativeSee = board.SEEAtLeast(m, 0);
+				if (!nonnegativeSee) {
+					losingCaptures[losingCaptureCount++] = m.getData();
+					continue;
+				}
 			}
 
 			++legalMovesCount;
@@ -681,7 +762,8 @@ namespace engine {
 
 				///  LOW DEPTH SEE PRUNING  ///
 
-				if (!board.SEEAtLeast(m, 1 - scores::SIMPLIFIED_PIECE_VALUES[Piece::PAWN_WHITE] * depth)) {
+				const i32 threshold = 1 - scores::SIMPLIFIED_PIECE_VALUES[Piece::PAWN_WHITE] * depth;
+				if ((!nonnegativeSee || threshold > 0) && !board.SEEAtLeast(m, threshold)) {
 					continue; // Skip losing moves at low depth
 				}
 
@@ -689,7 +771,7 @@ namespace engine {
 				///  HISTORY LEAF PRUNING  ///
 
 				if (isQuiet && ++quietMovesCount > LMR_MIN_QUIETS_COUNT) {
-					const static Value MAX_SUCCESS_RATE[] = { 0, 20, 12, 7, 3 };
+					const static Value MAX_SUCCESS_RATE[] = { 0, 16, 10, 6, 2 };
 
 					const Value historySuccessRate = MovePicker::getHistoryValue(board[m.getFrom()], m.getTo());
 					if (historySuccessRate < MAX_SUCCESS_RATE[depth] && !board.givesCheck(m)) {
@@ -804,18 +886,18 @@ namespace engine {
 		}
 
 		if (legalMovesCount == 0) {
-			alpha = board.isInCheck() 
+			alpha = board.isInCheck()
 				? -MATE + ply // Mate
 				: 0; // Stalemate
 		}
 
 		// Saving the results in the transposition table
 		TranspositionTable::tryRecord(
-			EntryType(u8(entryType) | u8(NT)), 
+			EntryType(u8(entryType) | u8(NT)),
 			hash,
-			bestMove.getData(), 
-			alpha, 
-			board.moveCount(), 
+			bestMove.getData(),
+			alpha,
+			u16(board.moveCount()),
 			depth,
 			ply
 		);
@@ -930,7 +1012,7 @@ namespace engine {
 
 
 				///  SEE PRUNING  ///
-				
+
 				// Checks if the move can lead to any benefit
 				// If not, than we can likely safely skip it
 				if (!board.SEEAtLeast(m, 0)) {

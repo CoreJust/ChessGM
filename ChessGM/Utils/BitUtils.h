@@ -87,24 +87,6 @@ namespace bit_utils {
 		}
 	}
 
-	// Returns the index of the most significant bit
-	CM_PURE constexpr u8 mostSignificantBit(const u64 value) noexcept {
-		if (std::is_constant_evaluated()) {
-			return static_cast<u8>(63 - std::countl_zero(value));
-		} else {
-#ifdef ENABLE_INTRINSICS
-			unsigned long result;
-			_BitScanReverse64(&result, value);
-
-			return static_cast<u8>(result);
-#elif defined(__GNUC__)
-			return static_cast<u8>(63 ^ __builtin_clzll(value));
-#else
-			return static_cast<u8>(63 - std::countl_zero(value));
-#endif
-		}
-	}
-
 	// Returns the number of bits set to 1
 	CM_PURE constexpr u8 popCount(u64 value) noexcept {
 		if (std::is_constant_evaluated()) {

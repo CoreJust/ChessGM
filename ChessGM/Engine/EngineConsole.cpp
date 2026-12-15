@@ -24,14 +24,14 @@
 #include "Eval.h"
 #include "Search.h"
 #include "Test.h"
-#include "Tuning.h"
+#include "Scores.h"
 
 namespace engine {
 	void handleIncorrectCommandConsole(std::string_view cmd, const std::vector<std::string>& args, CommandError err) {
 		io::g_out << io::Color::Red;
 
 		switch (err) {
-		case CommandError::UNKNOWN_COMMAND: 
+		case CommandError::UNKNOWN_COMMAND:
 			io::g_out << "Unknown command: " << cmd;
 			break;
 		case CommandError::NOT_ENOUGH_ARGUMENTS:
@@ -76,7 +76,6 @@ namespace engine {
 			"\n\tmoves [optional: all|captures|checks] - to get the list of possible moves"\
 			"\n\tdo [move] - to make a move"\
 			"\n\tundo - to unmake a move"\
-			"\n\trandom - toggles the random mode, where the engine makes more random moves"\
 			"\n\tforce - sets the force mode, where the engine doesn't make moves and only accepts input"\
 			"\n\tlevel [control: uint] [base time: minutes:seconds] [inc time: seconds] - sets time limits"\
 			"\n\tset_max_nodes [nodes: u64] - sets nodes limit"\
@@ -88,21 +87,13 @@ namespace engine {
 			"\n\tsearch [depth: uint] - returns the position evaluation based on search for given depth"\
 			"\n\tperft [depth: uint] - starts the performance test for the given depth and prints the number of nodes"\
 			"\n\t? - stops the current search and prints the results or makes a move immediately"\
-			"\n\ttest - developer's command, runs all the tests"\
-			"\n\tcompute_eval_err/ceerr [optinal: filename, default: test_suit.fen] - conputes the error of static evaluation for the given positions"\
-			"\n\textract_positions [from: pgn file] [to: fen file, test_suit.fen by default] - extracts positions suitable for ceerr"
+			"\n\ttest - developer's command, runs all the tests"
 			<< std::endl;
 	}
 
 	void trySetNewFen() {
-		std::string currentFen = g_board.toFEN();
-		auto currentMoveHistory = g_moveHistory;
 		if (!newGame(io::getAllArguments())) {
 			io::g_out << io::Color::Red << "Illegal position; the board was not changed" << std::endl;
-
-			bool _;
-			g_board = Board::fromFEN(currentFen, _);
-			g_moveHistory = currentMoveHistory;
 		} else {
 			io::g_out << io::Color::Green << "Position set successfully!" << std::endl;
 		}
@@ -115,7 +106,7 @@ namespace engine {
 			CASE_CMD_WITH_VARIANT("quit", "q", 0, 0) return false;
 			CASE_CMD("new", 0, 0)
 				options::g_isIllegalPosition = false;
-				newGame(); 
+				newGame();
 				break;
 			CASE_CMD("setfen", 1, 99) trySetNewFen(); break;
 			CASE_CMD("fen", 0, 0)
@@ -144,7 +135,7 @@ namespace engine {
 					}
 				}
 
-				io::g_out << std::endl << "Total moves: " << io::Color::Blue 
+				io::g_out << std::endl << "Total moves: " << io::Color::Blue
 					<< legalMoves << std::endl;
 			} break;
 			CASE_CMD("do", 1, 1)
@@ -157,7 +148,7 @@ namespace engine {
 				if (!unmakeMove()) {
 					io::g_out << io::Color::Red << "Cannot unmake move: " << g_errorMessage << std::endl;
 				} break;
-			CASE_CMD("random", 0, 0) options::g_randomMode = !options::g_randomMode; break;
+			IGNORE_CMD("random")
 			CASE_CMD("force", 0, 0) options::g_forceMode = true; break;
 			CASE_CMD("level", 3, 3) {
 				const u32 control = str_utils::fromString<u32>(args[0]);
@@ -176,7 +167,7 @@ namespace engine {
 			CASE_CMD("reset_limits", 0, 0) g_limits.makeInfinite(); break;
 			CASE_CMD("go", 0, 0) options::g_forceMode = false; consoleGo(); break;
 			CASE_CMD("history", 0, 0)
-				io::g_out << "History of the moves in the current game (" << g_moveHistory.size() << " moves made):" 
+				io::g_out << "History of the moves in the current game (" << g_moveHistory.size() << " moves made):"
 					<< io::Color::Green;
 				for (auto m : g_moveHistory) {
 					io::g_out << "\n\t" << m;
@@ -208,21 +199,6 @@ namespace engine {
 			IGNORE_CMD("?")
 			CASE_CMD("test", 0, 0) {
 				runTests();
-			} break;
-			CASE_CMD_WITH_VARIANT("compute_eval_err", "ceerr", 0, 1) {
-				std::string fileName = args.size() > 0 ? args[0] : "test_suit.fen";
-				Tuning tuning;
-				
-				tuning.loadPositions(fileName);
-				double err = tuning.computeErr();
-
-				io::g_out << "Evaluation error: " << io::Color::Blue << std::setprecision(10) << err << std::endl;
-			} break;
-			CASE_CMD("extract_positions", 1, 2) {
-				std::string pgnFileName = args[0];
-				std::string fenFileName = args.size() > 1 ? args[1] : "test_suit.fen";
-
-				Tuning::extractPositions(pgnFileName, fenFileName);
 			} break;
 			CMD_DEFAULT
 		}

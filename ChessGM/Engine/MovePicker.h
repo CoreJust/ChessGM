@@ -19,7 +19,11 @@
 #pragma once
 #include <algorithm>
 #include <cstring>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 #include "Chess/Board.h"
+#include "Scores.h"
 #include "Search.h"
 
 /*
@@ -130,10 +134,32 @@ namespace engine {
 			}
 		}
 
-		CM_PURE constexpr Move pick() noexcept {
+		CM_PURE Move pick() noexcept {
 			Move* best = m_first;
+			Move* move = m_first + 1;
+#if defined(__AVX2__)
+			if (m_end - m_first >= 16) {
+				static_assert(sizeof(Move) == sizeof(u32) && sizeof(Value) == sizeof(i16));
+				static_assert(MoveList::MAX_MOVES <= 256);
+				// The high half is the signed score. Invert the ordinal to keep the first tie.
+				const auto scoreMask = _mm256_set1_epi32(-65536);
+				const auto step = _mm256_set1_epi32(8);
+				auto ordinal = _mm256_setr_epi32(255, 254, 253, 252, 251, 250, 249, 248);
+				auto maximum = _mm256_set1_epi32(-2147483647 - 1);
+				for (move = m_first; m_end - move >= 8; move += 8) {
+					const auto words = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(move));
+					const auto keys = _mm256_or_si256(_mm256_and_si256(words, scoreMask), ordinal);
+					maximum = _mm256_max_epi32(maximum, keys);
+					ordinal = _mm256_sub_epi32(ordinal, step);
+				}
+				auto bestKeys = _mm_max_epi32(_mm256_castsi256_si128(maximum), _mm256_extracti128_si256(maximum, 1));
+				bestKeys = _mm_max_epi32(bestKeys, _mm_shuffle_epi32(bestKeys, _MM_SHUFFLE(1, 0, 3, 2)));
+				bestKeys = _mm_max_epi32(bestKeys, _mm_shuffle_epi32(bestKeys, _MM_SHUFFLE(2, 3, 0, 1)));
+				best = m_first + (255 - (_mm_cvtsi128_si32(bestKeys) & 255));
+			}
+#endif
 			Value bestValue = best->getValue();
-			for (Move* move = m_first + 1; move < m_end; ++move) {
+			for (; move < m_end; ++move) {
 				if (move->getValue() > bestValue) {
 					best = move;
 					bestValue = move->getValue();

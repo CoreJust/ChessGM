@@ -23,14 +23,12 @@
 #include "Defs.h"
 #include "BitBoard.h"
 #include "MoveGenerationUtils.h"
-#include "Score.h"
 #include "Zobrist.h"
-#include "Engine/Scores.h" // for scores::PST
 
 /*
 *	Board(.h/.cpp) contains the class that handles the state of chessboard
 *	and game overall.
-* 
+*
 *	To create an initial position, Forsyth-Edwards Notation (FEN) is used.
 */
 
@@ -65,11 +63,16 @@ private:
 	std::vector<StateInfo> m_states;
 
 	i32 m_material[Color::VALUES_COUNT];
-	Score m_score[Color::VALUES_COUNT]; // Scores according to scores::PST
-	u32 m_moveCount;
+	u64 m_moveCount;
 
 	// Game state info
 	Color m_side; // The side to do a move
+
+	bool canGenerateCastle(Color side, Castle castle, BitBoard occupied) const noexcept;
+	bool isLegalKingOrSpecialPawnMove(const Move m) const noexcept;
+	void unmakeCastleOrSpecialPawnMove(const Move m) noexcept;
+	template<Color::Value Side>
+	void unmakeCastleOrSpecialPawnMove(const Move m) noexcept;
 
 public:
 
@@ -117,16 +120,43 @@ public:
 	///  MOVE RELATED METHODS  ///
 
 	// Checks if a pseudo-legal move is legal
-	bool isLegal(const Move m) const noexcept;
+	INLINE bool isLegal(const Move m) const noexcept {
+		if (m.getMoveType() != MoveType::SIMPLE) {
+			return isLegalKingOrSpecialPawnMove(m);
+		}
+		const Square from = m.getFrom();
+		if (m_board[from].getType() == PieceType::KING) {
+			return isLegalKingOrSpecialPawnMove(m);
+		}
+		return !checkBlockers(m_side).test(from) || BitBoard::areAligned(from, m.getTo(), king(m_side));
+	}
+	bool isPseudoLegalSimpleMove(Move move) const noexcept;
+	bool isPseudoLegalCastle(Move move) const noexcept;
 	void makeMove(const Move m) noexcept;
 
 	template<Color::Value Side>
 	void makeMove(const Move m) noexcept;
 
-	void unmakeMove(const Move m) noexcept;
+	INLINE void unmakeMove(const Move m) noexcept {
+		if (m.getMoveType() != MoveType::SIMPLE) {
+			unmakeCastleOrSpecialPawnMove(m);
+			return;
+		}
 
-	template<Color::Value Side>
-	void unmakeMove(const Move m) noexcept;
+		assert(m_states.size());
+		const Piece captured = state().captured;
+		m_states.pop_back();
+		--m_moveCount;
+		m_side = m_side.getOpposite();
+		const Square from = m.getFrom();
+		const Square to = m.getTo();
+		const Piece piece = m_board[to];
+		if (m_side == Color::WHITE) {
+			unmovePieceWithCapture<Color::WHITE>(piece, captured, from, to);
+		} else {
+			unmovePieceWithCapture<Color::BLACK>(piece, captured, from, to);
+		}
+	}
 
 	// Null move is just skipping side's move
 	// It is not legal in the actual game
@@ -187,15 +217,24 @@ public:
 	///  GAME RESULT RELATED METHODS  ///
 
 	// Checks if there is not enough material
-	// If both sides have low material - it is a draw
 	CM_PURE bool lowMaterialDraw() const noexcept {
 		if (byPieceType(PieceType::PAWN) != BitBoard::EMPTY) {
 			return false; // It cannot be a draw if there are any pawns left
-		} else if (m_material[Color::WHITE] < 5 && m_material[Color::BLACK] < 5) {
-			return true; // Since there are no pawns, the sides at most have a bishop or a knight each - not enough
 		}
 
-		return false;
+		const BitBoard nonKings = allPieces().b_xor(byPieceType(PieceType::KING));
+		const BitBoard bishops = byPieceType(PieceType::BISHOP);
+		const BitBoard knights = byPieceType(PieceType::KNIGHT);
+		if (nonKings != bishops.b_or(knights)) {
+			return false;
+		}
+		if (!nonKings.hasMoreThanOne()) {
+			return true;
+		}
+
+		// With bishops alone, mate is impossible when they all stay on the same square color.
+		constexpr BitBoard DARK_SQUARES(0xAA55AA55AA55AA55ull);
+		return !knights && (!bishops.b_and(DARK_SQUARES) || !bishops.b_and(DARK_SQUARES.b_not()));
 	}
 
 	// If there are 50 moves since the last irreversible move - it is a draw
@@ -205,7 +244,7 @@ public:
 	}
 
 	// If some position was repeated 3 times - it is a draw
-	// While in search, for simplification, we consider repetition 
+	// While in search, for simplification, we consider repetition
 	// for 2 times as a draw
 	// Ply is the search ply, 0 by default makes it look for triple repetition
 	CM_PURE bool repetitionDraw(const Depth ply = 0) const noexcept {
@@ -244,7 +283,8 @@ public:
 	// Note: this function is not supposed to be used in search
 	// It is slow, since it uses movegen and checks all the moves
 	CM_PURE GameResult computeGameResult() const noexcept {
-		if (isDraw()) {
+		const bool draw = isDraw();
+		if (draw && !isInCheck()) {
 			return GameResult::DRAW;
 		}
 
@@ -252,12 +292,12 @@ public:
 		generateMoves(ml);
 		for (Move m : ml) {
 			if (isLegal(m)) {
-				return GameResult::NONE; // There is a legal move
+				return draw ? GameResult::DRAW : GameResult::NONE; // There is a legal move
 			}
 		}
 
 		// If the side has no legal moves, it is a game end
-		return isInCheck() 
+		return isInCheck()
 			? (m_side == Color::WHITE ? GameResult::BLACK_WON : GameResult::WHITE_WON) // Mate
 			: GameResult::DRAW; // Stalemate
 	}
@@ -351,7 +391,13 @@ public:
 
 	// Finds attackers from both sides
 	CM_PURE constexpr BitBoard computeAllAttackersOf(const Square sq, const BitBoard occ) const noexcept {
-		return computeAttackersOf<Color::BLACK>(sq, occ).b_or(computeAttackersOf<Color::WHITE>(sq, occ));
+		const BitBoard queens = byPieceType(PieceType::QUEEN);
+		return BitBoard::pawnAttacks(Color::BLACK, sq).b_and(pawns(Color::WHITE))
+			.b_or(BitBoard::pawnAttacks(Color::WHITE, sq).b_and(pawns(Color::BLACK)))
+			.b_or(BitBoard::attacksOf(PieceType::KNIGHT, sq, occ).b_and(byPieceType(PieceType::KNIGHT)))
+			.b_or(BitBoard::attacksOf(PieceType::BISHOP, sq, occ).b_and(byPieceType(PieceType::BISHOP).b_or(queens)))
+			.b_or(BitBoard::attacksOf(PieceType::ROOK,   sq, occ).b_and(byPieceType(PieceType::ROOK).b_or(queens)))
+			.b_or(BitBoard::attacksOf(PieceType::KING,   sq, occ).b_and(byPieceType(PieceType::KING)));
 	}
 
 	// Finds the squares attacked by the given piece
@@ -366,19 +412,6 @@ public:
 			case PieceType::KING: return BitBoard::attacksOf(piece.getType(), sq, occ);
 		default: return BitBoard::EMPTY;
 		}
-	}
-
-	// Checks if the side doesn't have bishops of different colors
-	CM_PURE constexpr bool hasOnlySameColoredBishops(const Color color) const noexcept {
-		BitBoard bishops = this->bishops(color);
-		return bishops.b_and(BitBoard::fromColor(Color::WHITE)) == BitBoard::EMPTY
-			|| bishops.b_and(BitBoard::fromColor(Color::BLACK)) == BitBoard::EMPTY;
-	}
-
-	CM_PURE constexpr bool hasDifferentColoredBishops(const Color color) const noexcept {
-		BitBoard bishops = this->bishops(color);
-		return bishops.b_and(BitBoard::fromColor(Color::WHITE)) != BitBoard::EMPTY
-			&& bishops.b_and(BitBoard::fromColor(Color::BLACK)) != BitBoard::EMPTY;
 	}
 
 	CM_PURE constexpr BitBoard allPieces() const noexcept {
@@ -473,19 +506,6 @@ public:
 			!= BitBoard::EMPTY;
 	}
 
-	CM_PURE constexpr Score& scoreByColor(const Color color) noexcept {
-		return m_score[color];
-	}
-
-	CM_PURE constexpr Score scoreByColor(const Color color) const noexcept {
-		return m_score[color];
-	}
-
-	// Returns the score for white
-	CM_PURE constexpr Score score() const noexcept {
-		return m_score[Color::WHITE] - m_score[Color::BLACK];
-	}
-
 	CM_PURE constexpr i32& materialByColor(const Color color) noexcept {
 		return m_material[color];
 	}
@@ -512,12 +532,12 @@ public:
 	}
 
 	// The number of moves made from the initial position
-	CM_PURE constexpr u32& moveCount() noexcept {
+	CM_PURE constexpr u64& moveCount() noexcept {
 		return m_moveCount;
 	}
 
 	// The number of moves made from the initial position
-	CM_PURE constexpr u32 moveCount() const noexcept {
+	CM_PURE constexpr u64 moveCount() const noexcept {
 		return m_moveCount;
 	}
 
@@ -567,16 +587,9 @@ private:
 	template<bool CompareThreshold>
 	i32 seeImpl(const Move m, const i32 threshold) const noexcept;
 
-	
-	
+
+
 	///  INTERNAL STATE UPDATE  ///
-
-	// Setups the board once it was loaded
-	INLINE void initInternalState() noexcept {
-		state().checkGivers = computeAttackersOf(m_side.getOpposite(), king(m_side));
-
-		updateInternalState();
-	}
 
 	INLINE void updateInternalState() noexcept {
 		state().checkGivers = computeAttackersOf(m_side.getOpposite(), king(m_side));
@@ -614,7 +627,7 @@ private:
 		StateInfo& prev = m_states[m_states.size() - 2];
 
 		result.castleRight = prev.castleRight;
-		result.fiftyRule = prev.fiftyRule + 1;
+		result.fiftyRule = u8(prev.fiftyRule + (prev.fiftyRule < UINT8_MAX));
 		result.movesFromNull = prev.movesFromNull + 1;
 		result.hash = prev.hash;
 
@@ -623,41 +636,6 @@ private:
 
 
 	///  CHANGING BOARD  ///
-
-	// Adds a piece to the board
-	// ! DOES NOT MODIFY THE HASH AND CASTLING RIGHTS
-	template<Color::Value Side>
-	INLINE constexpr void addPiece(const Piece piece, const Square to) noexcept {
-		m_board[to] = piece;
-		m_pieces[piece].set(to);
-		m_piecesByColor[Side].set(to);
-		m_score[Side] += scores::PST[piece][to];
-		m_material[Side] += Material::materialOf(piece.getType());
-	}
-
-	// Removes a piece from the board
-	// ! DOES NOT MODIFY THE HASH AND CASTLING RIGHTS
-	template<Color::Value Side>
-	INLINE constexpr void removePiece(const Piece piece, const Square from) noexcept {
-		m_board[from] = Piece::NONE;
-		m_pieces[piece].clear(from);
-		m_piecesByColor[Side].clear(from);
-		m_score[Side] -= scores::PST[piece][from];
-		m_material[Side] -= Material::materialOf(piece.getType());
-	}
-
-	// Moves a piece on the board
-	// ! DOES NOT MODIFY THE HASH AND CASTLING RIGHTS
-	template<Color::Value Side>
-	INLINE constexpr void movePiece(const Piece piece, const Square from, const Square to) noexcept {
-		const BitBoard change = BitBoard::fromSquare(from).b_or(BitBoard::fromSquare(to));
-
-		m_board[from] = Piece::NONE;
-		m_board[to] = piece;
-		m_pieces[piece] = m_pieces[piece].b_xor(change);
-		m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-		m_score[Side] += scores::PST[piece][to] - scores::PST[piece][from];
-	}
 
 	// Moves a piece on the board and returns the captured piece if there were such
 	// ! DOES NOT MODIFY THE HASH AND CASTLING RIGHTS
@@ -672,13 +650,11 @@ private:
 		m_board[to] = piece;
 		m_pieces[piece] = m_pieces[piece].b_xor(change);
 		m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-		m_score[Side] += scores::PST[piece][to] - scores::PST[piece][from];
 
 		if (captured != Piece::NONE) {
 			m_pieces[captured].clear(to);
 			m_piecesByColor[OppositeSide].clear(to);
-			m_score[OppositeSide] -= scores::PST[captured][to];
-			m_material[OppositeSide] -= Material::materialOf(captured.getType());
+			m_material[OppositeSide] -= captured.getType().material();
 		}
 
 		return captured;
@@ -696,13 +672,11 @@ private:
 		m_board[from] = piece;
 		m_pieces[piece] = m_pieces[piece].b_xor(change);
 		m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-		m_score[Side] -= scores::PST[piece][to] - scores::PST[piece][from];
 
 		if (captured != Piece::NONE) {
 			m_pieces[captured].set(to);
 			m_piecesByColor[OppositeSide].set(to);
-			m_score[OppositeSide] += scores::PST[captured][to];
-			m_material[OppositeSide] += Material::materialOf(captured.getType());
+			m_material[OppositeSide] += captured.getType().material();
 		}
 	}
 
@@ -725,24 +699,20 @@ private:
 			m_board[capturedSq] = Piece::NONE;
 			m_pieces[OurPawn] = m_pieces[OurPawn].b_xor(change);
 			m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-			m_score[Side] += scores::PST[OurPawn][to] - scores::PST[OurPawn][from];
 
 			m_pieces[OppositePawn].clear(capturedSq);
 			m_piecesByColor[OppositeSide].clear(capturedSq);
-			m_score[OppositeSide] -= scores::PST[OppositePawn][capturedSq];
-			m_material[OppositeSide] -= Material::materialOf(PieceType::PAWN);
+			m_material[OppositeSide] -= OurPawn.getType().material();
 		} else {
 			m_board[from] = OurPawn;
 			m_board[to] = Piece::NONE;
 			m_board[capturedSq] = OppositePawn;
 			m_pieces[OurPawn] = m_pieces[OurPawn].b_xor(change);
 			m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-			m_score[Side] -= scores::PST[OurPawn][to] - scores::PST[OurPawn][from];
 
 			m_pieces[OppositePawn].set(capturedSq);
 			m_piecesByColor[OppositeSide].set(capturedSq);
-			m_score[OppositeSide] += scores::PST[OppositePawn][capturedSq];
-			m_material[OppositeSide] += Material::materialOf(PieceType::PAWN);
+			m_material[OppositeSide] += OurPawn.getType().material();
 		}
 	}
 
@@ -759,16 +729,14 @@ private:
 			m_pieces[OurPawn].clear(from);
 			m_pieces[promoted].set(to);
 			m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-			m_score[Side] += scores::PST[promoted][to] - scores::PST[OurPawn][from];
-			m_material[Side] += Material::materialOf(promoted.getType()) - Material::materialOf(PieceType::PAWN);
+			m_material[Side] += promoted.getType().material() - OurPawn.getType().material();
 		} else {
 			m_board[to] = Piece::NONE;
 			m_board[from] = OurPawn;
 			m_pieces[OurPawn].set(from);
 			m_pieces[promoted].clear(to);
 			m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-			m_score[Side] -= scores::PST[promoted][to] - scores::PST[OurPawn][from];
-			m_material[Side] -= Material::materialOf(promoted.getType()) - Material::materialOf(PieceType::PAWN);
+			m_material[Side] -= promoted.getType().material() - OurPawn.getType().material();
 		}
 	}
 
@@ -787,14 +755,12 @@ private:
 		m_pieces[OurPawn].clear(from);
 		m_pieces[promoted].set(to);
 		m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-		m_score[Side] += scores::PST[promoted][to] - scores::PST[OurPawn][from];
-		m_material[Side] += Material::materialOf(promoted.getType()) - Material::materialOf(PieceType::PAWN);
+		m_material[Side] += promoted.getType().material() - OurPawn.getType().material();
 
 		if (captured != Piece::NONE) {
 			m_pieces[captured].clear(to);
 			m_piecesByColor[OppositeSide].clear(to);
-			m_score[OppositeSide] -= scores::PST[captured][to];
-			m_material[OppositeSide] -= Material::materialOf(captured.getType());
+			m_material[OppositeSide] -= captured.getType().material();
 		}
 
 		return captured;
@@ -814,14 +780,12 @@ private:
 		m_pieces[OurPawn].set(from);
 		m_pieces[promoted].clear(to);
 		m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(change);
-		m_score[Side] -= scores::PST[promoted][to] - scores::PST[OurPawn][from];
-		m_material[Side] -= Material::materialOf(promoted.getType()) - Material::materialOf(PieceType::PAWN);
+		m_material[Side] -= promoted.getType().material() - OurPawn.getType().material();
 
 		if (captured != Piece::NONE) {
 			m_pieces[captured].set(to);
 			m_piecesByColor[OppositeSide].set(to);
-			m_score[OppositeSide] += scores::PST[captured][to];
-			m_material[OppositeSide] += Material::materialOf(captured.getType());
+			m_material[OppositeSide] += captured.getType().material();
 		}
 	}
 
@@ -850,8 +814,6 @@ private:
 			m_pieces[OurKing] = m_pieces[OurKing].b_xor(changeKing);
 			m_pieces[OurRook] = m_pieces[OurRook].b_xor(changeRook);
 			m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(ourChange);
-			m_score[Side] += scores::PST[OurKing][kingTo] - scores::PST[OurKing][kingFrom]
-				+ scores::PST[OurRook][ROOK_TO] - scores::PST[OurRook][ROOK_FROM];
 		} else { // Queen side castling
 			constexpr Square ROOK_FROM = Square::makeRelativeSquare(Side, IsDoing ? Square::A1 : Square::D1);
 			constexpr Square ROOK_TO = Square::makeRelativeSquare(Side, IsDoing ? Square::D1 : Square::A1);
@@ -866,8 +828,6 @@ private:
 			m_pieces[OurKing] = m_pieces[OurKing].b_xor(changeKing);
 			m_pieces[OurRook] = m_pieces[OurRook].b_xor(changeRook);
 			m_piecesByColor[Side] = m_piecesByColor[Side].b_xor(ourChange);
-			m_score[Side] += scores::PST[OurKing][kingTo] - scores::PST[OurKing][kingFrom]
-				+ scores::PST[OurRook][ROOK_TO] - scores::PST[OurRook][ROOK_FROM];
 		}
 	}
 };

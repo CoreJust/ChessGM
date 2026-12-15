@@ -19,27 +19,8 @@
 #pragma once
 #include "Chess/Board.h"
 
-/*
-*	Eval(.h/.cpp) contains the functions for static position evaluation.
-* 
-*	Currently implemented evaluation methods:
-*		1) Material - simply count the material on the board
-*		2) Piece-Square Tables - evaluation based on the position of a piece on the board
-*		3) Tempo
-* 
-*		4) Defended pawn
-*		5) Isolated pawn
-*		6) Double pawn
-*		7) Backward pawn
-*		8) Passed pawn
-*		9) Rook behind passed
-*		10) Minor blocking a passed
-*		11) Pawn islands
-*		12) Pawn distortion
-* 
-*		13) Separate evaluation functions for: KXK, KPsKPS, KBNK, some drawish endgames
-*/
-
 namespace engine {
+	bool loadBoardNet(const char* executable);
+	void resetEvalCache() noexcept;
 	Value eval(Board& board);
 }
