@@ -36,6 +36,8 @@ namespace engine {
 		m_movesMade = 0;
 		m_baseTime = INT32_MAX;
 		m_incTime = INT32_MAX;
+		m_incrementalClock = false;
+		m_useStability = false;
 		m_depthLimit = 99;
 		m_nodesLimit = UINT64_MAX;
 	}
@@ -54,6 +56,7 @@ namespace engine {
 		constexpr time_t DELAY_FIX = 0; // Not currently used
 
 		m_start = timeNow() - DELAY_FIX;
+		m_useStability = m_incrementalClock && msLeft > 0 && !options::g_isPlayingAgainstSelf;
 		if (m_timeControlMoves && m_baseTime) {
 			computeConventionalTimeLimits(msLeft);
 		} else if (m_baseTime) {
@@ -103,6 +106,11 @@ namespace engine {
 
 		m_softBreak = m_start + time_t(msPerMove * 0.8);
 		m_hardBreak = m_start + time_t(msPerMove * 0.96);
+		if (m_useStability) {
+			// Leave room for an unstable move without spending the reserve in time trouble.
+			const time_t extension = std::min(msPerMove + msPerMove / 2, msLeft / 4);
+			m_hardBreak = std::max(m_hardBreak, m_start + extension);
+		}
 	}
 
 	void Limits::computeExactTimePerMove(const time_t msLeft) noexcept {
@@ -116,12 +124,14 @@ namespace engine {
 		m_timeControlMoves = control;
 		m_baseTime = time_t(secondsBase) * 1000;
 		m_incTime = time_t(secondsInc) * 1000;
+		m_incrementalClock = !control && secondsBase && secondsInc;
 	}
 
 	void Limits::setTimeLimitsInMs(const u32 control, const time_t secondsBase, const time_t secondsInc) {
 		m_timeControlMoves = control;
 		m_baseTime = secondsBase;
 		m_incTime = secondsInc;
+		m_incrementalClock = !control && secondsBase && secondsInc;
 	}
 
 	void Limits::setNodesLimit(const NodesCount nodes) noexcept {
@@ -140,7 +150,10 @@ namespace engine {
 		return timeNow() - m_start;
 	}
 
-	bool Limits::isSoftLimitBroken() const noexcept {
+	bool Limits::isSoftLimitBroken(const bool stable) const noexcept {
+		if (stable && m_useStability) {
+			return timeNow() >= m_start + (m_softBreak - m_start) / 2;
+		}
 		return timeNow() >= m_softBreak;
 	}
 

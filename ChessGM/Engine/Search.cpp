@@ -55,7 +55,7 @@ namespace engine {
 	constexpr u8 PROBCUT_MAX_CAPTURES = 3;
 
 	constexpr Depth NULLMOVE_HIGH_DEPTH_DENOMINATOR = 5;
-	constexpr Value NULLMOVE_BETA_DIFFERENCE_DENOMINATOR = 195;
+	constexpr Value NULLMOVE_BETA_DIFFERENCE_DENOMINATOR = 105;
 	constexpr Value LMR_MAX_HISTORY_SUCCESS_RATE = 68;
 	constexpr u8 LMR_MIN_QUIETS_COUNT = 2;
 	constexpr i32 QUIET_HISTORY_BONUS_SCALE = 64;
@@ -265,6 +265,7 @@ namespace engine {
 	static SearchResult iterativeSearch(Board& board, Depth helperIndex, std::atomic_bool* helpersReady = nullptr) {
 		Move lastBest;
 		Value lastResult = 0;
+		Depth stableDepths = 0;
 		Value alpha = -INF;
 		Value beta = INF;
 		Value result = 0;
@@ -342,13 +343,16 @@ namespace engine {
 				}
 			}
 
-			lastResult = result;
 			if (!g_PVs[0].size()) {
+				lastResult = result;
 				break;
 			}
+			stableDepths = (lastBest == g_PVs[0][0] ? stableDepths + 1 : 0);
+			const bool stable = (stableDepths >= 4 && std::abs(result - lastResult) <= 20);
+			lastResult = result;
 			lastBest = g_PVs[0][0];
 
-			if (searchLimits().isSoftLimitBroken()) {
+			if (searchLimits().isSoftLimitBroken(stable)) {
 				break;
 			}
 
@@ -634,6 +638,7 @@ namespace engine {
 						return alpha;
 					}
 					board.makeMove(m);
+					TranspositionTable::prefetch(transpositionHash(board));
 					Value value = -quiescence<NodeType::NON_PV>(board, -probBeta, -probBeta + 1, ply + 1, 0);
 					if (!g_mustStop && value >= probBeta && !isMateValue(value)) {
 						value = -search<NodeType::NON_PV>(
@@ -790,6 +795,7 @@ namespace engine {
 				return alpha;
 			}
 			board.makeMove(m);
+			TranspositionTable::prefetch(transpositionHash(board));
 
 
 			///  LATE MOVE REDUCTIONS  ///
@@ -895,7 +901,7 @@ namespace engine {
 		TranspositionTable::tryRecord(
 			EntryType(u8(entryType) | u8(NT)),
 			hash,
-			bestMove.getData(),
+			bestMove.isNullMove() ? tableMove.getData() : bestMove.getData(),
 			alpha,
 			u16(board.moveCount()),
 			depth,
@@ -1024,6 +1030,7 @@ namespace engine {
 				return alpha;
 			}
 			board.makeMove(m);
+			TranspositionTable::prefetch(transpositionHash(board));
 			Value tmp = -quiescence<NT>(board, -beta, -alpha, ply + 1, qply + 1);
 			board.unmakeMove(m);
 

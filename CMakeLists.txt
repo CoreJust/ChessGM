@@ -26,14 +26,14 @@ add_executable(ChessGM
     third_party/fathom/src/tbprobe.c
 )
 
-add_custom_target(BoardNetWeights
+add_custom_target(ModelWeights
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ChessGM>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/ChessGM/Engine/BoardNet.bin"
-        "$<TARGET_FILE_DIR:ChessGM>/BoardNet.bin"
+        "${CMAKE_CURRENT_SOURCE_DIR}/model.bin"
+        "$<TARGET_FILE_DIR:ChessGM>/model.bin"
     VERBATIM
 )
-add_dependencies(ChessGM BoardNetWeights)
+add_dependencies(ChessGM ModelWeights)
 
 # Fathom supports C++20 as well as C11. Use C++ atomics on MSVC.
 set_source_files_properties(third_party/fathom/src/tbprobe.c PROPERTIES LANGUAGE CXX)

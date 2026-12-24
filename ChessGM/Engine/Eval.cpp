@@ -39,7 +39,7 @@ namespace engine {
 		auto path = std::filesystem::canonical(executable, error);
 		if (error) return false;
 #endif
-		std::ifstream file(path.replace_filename("BoardNet.bin"), std::ios::binary);
+		std::ifstream file(path.replace_filename("model.bin"), std::ios::binary);
 		auto& weights = boardnet::weights;
 		return file.read(reinterpret_cast<char*>(&weights), sizeof(weights)) && file.peek() == EOF && !file.bad();
 	}
@@ -93,17 +93,33 @@ namespace engine {
 			BitBoard blackOthers;
 		};
 
+		constexpr i32 AttackStates = 3; // None, non-pawn, pawn
+		constexpr i32 PieceSquareRows = (Piece::VALUES_COUNT - Piece::PAWN_BLACK) * Square::VALUES_COUNT;
+		constexpr i32 RowsPerKingRegion = AttackStates * AttackStates * PieceSquareRows;
+		constexpr i32 CenterRegion = 2;
+		constexpr i32 AdvancedRegion = 3;
+		constexpr i32 KingRegions = AdvancedRegion + 1;
+		constexpr i32 Orientations = 2;
+		constexpr i32 KingBuckets = KingRegions * Orientations;
+		constexpr i32 FileMask = File::VALUES_COUNT - 1;
+		constexpr i32 SquareMask = Square::VALUES_COUNT - 1;
+		constexpr i32 BlackFlip = Square::A8 | Square::VALUES_COUNT; // Reverse ranks and swap piece colors
+		static_assert(KingRegions * RowsPerKingRegion == std::size(boardnet::weights.input));
+
 		struct KingFeatures {
 			i32 flip;
-			i32 offset;
+			i32 region;
 
-			bool operator==(const KingFeatures&) const noexcept = default;
+			CM_PURE constexpr i32 index() const noexcept {
+				return region * Orientations + i32((flip & FileMask) != 0);
+			}
 		};
 
-		KingFeatures kingFeatures(Square king, i32 flip) noexcept {
-			const i32 square = king.value() ^ (flip & 63);
-			const i32 region = square >= 16 ? 3 : (std::min)(square & 7, 2);
-			return {flip, region * 6912};
+		CM_PURE constexpr KingFeatures kingFeatures(const Square king, const i32 sideFlip) noexcept {
+			const i32 flip = sideFlip ^ (king.getFile() >= File::E ? FileMask : 0);
+			const i32 square = king.value() ^ (flip & SquareMask);
+			const i32 region = square >= Square::A3 ? AdvancedRegion : (std::min)(square & FileMask, CenterRegion);
+			return {flip, region};
 		}
 
 		struct FeatureRows {
@@ -114,19 +130,18 @@ namespace engine {
 		struct EvalAccumulator {
 			EvalPosition position;
 			EvalAttacks attacks;
-			KingFeatures whiteKing;
-			KingFeatures blackKing;
 			BitBoard occupied;
 			boardnet::Accumulator white;
 			boardnet::Accumulator black;
-			FeatureRows rows[64];
+			FeatureRows rows[Square::VALUES_COUNT];
 			bool valid;
 		};
 
-		thread_local EvalAccumulator evalAccumulator{};
+		constexpr size_t MaxAccumulatorBytes = 768;
+		static_assert(sizeof(EvalAccumulator) <= MaxAccumulatorBytes);
+		thread_local EvalAccumulator evalAccumulators[KingBuckets][KingBuckets]{};
 
 		Value evalUncached(const Board& board, const EvalPosition& position) noexcept {
-			auto& previous = evalAccumulator;
 			const BitBoard occupied = board.allPieces();
 			const auto pieceCount = occupied.popcnt();
 			const BitBoard whitePawns = board.pawns(Color::WHITE).pawnAttackedSquares<Color::WHITE>();
@@ -136,12 +151,13 @@ namespace engine {
 				blackPawns, neuralNonPawnAttacks(board, Color::BLACK, occupied) & ~blackPawns};
 			const auto whiteSquare = board.king(Color::WHITE);
 			const auto blackSquare = board.king(Color::BLACK);
-			const auto whiteKing = kingFeatures(whiteSquare, (whiteSquare.value() & 4) ? 7 : 0);
-			const auto blackKing = kingFeatures(blackSquare, 120 ^ ((blackSquare.value() & 4) ? 7 : 0));
+			const auto whiteKing = kingFeatures(whiteSquare, 0);
+			const auto blackKing = kingFeatures(blackSquare, BlackFlip);
+			auto& previous = evalAccumulators[whiteKing.index()][blackKing.index()];
 
 			BitBoard remove = BitBoard::EMPTY;
 			BitBoard add = occupied;
-			bool rebuild = !previous.valid || previous.whiteKing != whiteKing || previous.blackKing != blackKing;
+			bool rebuild = !previous.valid;
 			if (!rebuild) {
 				const BitBoard dirty = (occupied | previous.occupied) & (
 					(position.white ^ previous.position.white)
@@ -168,21 +184,21 @@ namespace engine {
 				previous.white.subtract(boardnet::weights.input[rows.white]);
 				previous.black.subtract(boardnet::weights.input[rows.black]);
 			}
+			const i32 whiteOffset = whiteKing.region * RowsPerKingRegion;
+			const i32 blackOffset = blackKing.region * RowsPerKingRegion;
 			while (add) {
 				const Square sq = add.pop();
-				const i32 token = (i32(board[sq].value()) - 2) * 64 + i32(sq.value());
+				const i32 token = (i32(board[sq].value()) - Piece::PAWN_BLACK) * Square::VALUES_COUNT + i32(sq.value());
 				const i32 wa = attacks.whitePawns.test(sq) ? 2 : i32(attacks.whiteOthers.test(sq));
 				const i32 ba = attacks.blackPawns.test(sq) ? 2 : i32(attacks.blackOthers.test(sq));
-				const auto whiteRow = static_cast<u16>(whiteKing.offset + (token ^ whiteKing.flip) + (3 * wa + ba) * 768);
-				const auto blackRow = static_cast<u16>(blackKing.offset + (token ^ blackKing.flip) + (3 * ba + wa) * 768);
+				const auto whiteRow = static_cast<u16>(whiteOffset + (token ^ whiteKing.flip) + (AttackStates * wa + ba) * PieceSquareRows);
+				const auto blackRow = static_cast<u16>(blackOffset + (token ^ blackKing.flip) + (AttackStates * ba + wa) * PieceSquareRows);
 				previous.rows[sq.value()] = {whiteRow, blackRow};
 				previous.white.add(boardnet::weights.input[whiteRow]);
 				previous.black.add(boardnet::weights.input[blackRow]);
 			}
 			previous.position = position;
 			previous.attacks = attacks;
-			previous.whiteKing = whiteKing;
-			previous.blackKing = blackKing;
 			previous.occupied = occupied;
 			previous.valid = true;
 
@@ -204,7 +220,11 @@ namespace engine {
 	}
 
 	void resetEvalCache() noexcept {
-		evalAccumulator.valid = false;
+		for (auto& byWhiteKing : evalAccumulators) {
+			for (auto& entry : byWhiteKing) {
+				entry.valid = false;
+			}
+		}
 		for (auto& entry : evalCache) {
 			entry.valid = false;
 		}

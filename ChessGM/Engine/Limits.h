@@ -38,6 +38,8 @@ namespace engine {
 		i32 m_movesMade = 0;
 		time_t m_baseTime = 60000;
 		time_t m_incTime = 3000;
+		bool m_incrementalClock = false;
+		bool m_useStability = false;
 		Depth m_depthLimit = 99;
 		NodesCount m_nodesLimit = UINT64_MAX;
 
@@ -75,7 +77,7 @@ namespace engine {
 
 		// Soft limit is the optimal time to end the search
 		// The search is stopped if the soft limit is broken in a convenient time
-		bool isSoftLimitBroken() const noexcept;
+		bool isSoftLimitBroken(bool stable) const noexcept;
 
 		// Hard limit is the time when the search is stopped no matter what
 		bool isHardLimitBroken() const noexcept;

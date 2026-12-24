@@ -20,6 +20,9 @@
 #include <array>
 #include <atomic>
 #include <mutex>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 
 #include "Chess/Defs.h"
 #include "Scores.h"
@@ -141,6 +144,14 @@ namespace engine {
 		// Configure before starting helpers and after joining them.
 		static void setConcurrent(bool enabled) noexcept {
 			s_concurrent = enabled;
+		}
+
+		INLINE static void prefetch(Hash hash) noexcept {
+#if defined(__AVX2__)
+			_mm_prefetch(reinterpret_cast<const char*>(s_table + hash % s_tableSize), _MM_HINT_T0);
+#else
+			(void)hash;
+#endif
 		}
 
 		// In concurrent searches, the caller owns the snapshot.

@@ -8,7 +8,7 @@
 namespace engine::boardnet {
     constexpr i32 Width = 96;
 
-    // BoardNet.bin stores these arrays consecutively in little-endian order.
+    // model.bin stores these arrays consecutively in little-endian order.
     struct Weights {
         i16 input[27648][Width];
         i16 bias[1][Width];

@@ -27,6 +27,7 @@ The engine is developed as a hobby.
 18) Iterative Deepening
 19) TT Move Ordering
 20) SEE Move Ordering
+21) Adaptive time management
 
 * Quiescence search:
 1) Captures, promotions, checks and check evasions
@@ -38,21 +39,21 @@ The engine is developed as a hobby.
 * [Static evaluation](#static-evaluation) combines material and a neural network.
 
 ## Engine strength
-Estimated Elo: 3 320.
+Estimated Elo: 3 392.
 
 ## Contents
 * ChessGM/ - the source files
 * CMakeLists.txt - build configuration
 * ChessGM.cfg - engine configuration
 * ChessGM.exe - Windows x64 executable (AVX2)
-* BoardNet.bin - neural weights
+* model.bin - neural weights
 * changelog.txt - the history of versions
 * LICENSE - the license (GNU GPL)
 
 
 # Building
 
-Build the current source with CMake 3.26 or newer. MSVC is preferred. CMake copies the neural weights to the executable's output directory. Keep `ChessGM.exe` and `BoardNet.bin` together when moving or packaging the build.
+Build the current source with CMake 3.26 or newer. MSVC is preferred. CMake copies the neural weights to the executable's output directory. Keep `ChessGM.exe` and `model.bin` together when moving or packaging the build.
 
 ## Configuration
 

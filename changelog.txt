@@ -1,6 +1,18 @@
 ###  ChessMaster2023 by Ilyin Yegor changelog  ###
 
+###  Version 0.9.1  ###
+    * Retrained model | + ~45 elo
+    * Adaptive time management | + ~12 elo
+    * TT move retention on fail-low | + ~7 elo
+    * Null-move reduction tuning | + ~5 elo
+    * TT prefetching | + ~2 elo
+    * King-region accumulator reuse | + ~1 elo
+
+    * Power: ~3392 elo
+
 ###  Version 0.9.0  ###
+	* 15.12.2026
+
 	* Neural evaluation | + ~351 elo
 	* Incremental evaluation | + ~13 elo
 	* Search pruning and late move reduction tuning | + ~20 elo

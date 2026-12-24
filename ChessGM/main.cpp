@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 	if (!engine::loadBoardNet(argv[0])) {
-		std::cerr << "Cannot read BoardNet.bin next to the executable\n";
+		std::cerr << "Cannot read model.bin next to the executable\n";
 		return 1;
 	}
 	if (argc == 3 && !options::loadConfig(argv[2])) {
